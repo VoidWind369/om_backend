@@ -32,6 +32,9 @@ pub struct Config {
     /// 测试阶段身份直登开关：开启后 `/dev/token` 对任何来源可用，凭身份号即可换 token。
     /// 这不是鉴权，正式环境必须关闭。
     pub dev_login: bool,
+    /// QQ 机器人服务凭证。机器人用请求头 `x-bot-key` 出示它来换取用户身份；
+    /// 留空表示不开放 `/bot/*` 接口。
+    pub bot_api_key: Option<String>,
 }
 
 fn var_or(key: &str, default: &str) -> String {
@@ -90,6 +93,10 @@ impl Config {
                 var_or("DEV_LOGIN", "0").to_ascii_lowercase().as_str(),
                 "1" | "true" | "yes" | "on"
             ),
+            bot_api_key: env::var("BOT_API_KEY")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
         })
     }
 }

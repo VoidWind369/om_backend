@@ -85,6 +85,49 @@ impl FromRequestParts<SharedState> for AuthUser {
     }
 }
 
+/// 机器人服务凭证：请求头 `x-bot-key` 必须与 `BOT_API_KEY` 一致。
+///
+/// 机器人不再直连数据库、也不持有 JWT 密钥；它凭这个凭证向 `/bot/*` 说明
+/// 「我是受信任的机器人进程」，再由后端为具体 QQ 用户签发短期 token。
+#[derive(Debug, Clone)]
+pub struct BotAuth;
+
+fn constant_time_eq(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+impl FromRequestParts<SharedState> for BotAuth {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &SharedState,
+    ) -> Result<Self, Self::Rejection> {
+        let expected = state
+            .config
+            .bot_api_key
+            .as_deref()
+            .ok_or_else(|| AppError::unauthorized("机器人接口未启用"))?;
+        let provided = parts
+            .headers
+            .get("x-bot-key")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("");
+        if !constant_time_eq(provided, expected) {
+            return Err(AppError::unauthorized("机器人凭证无效"));
+        }
+        Ok(BotAuth)
+    }
+}
+
 /// 可选登录态：公开接口也能识别调用方（例如公开列表带不带 token 都行）
 #[derive(Debug, Clone)]
 pub struct MaybeAuth(pub Option<AuthUser>);

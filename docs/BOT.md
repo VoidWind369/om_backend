@@ -1,0 +1,164 @@
+# QQ 机器人
+
+旧机器人在 `E:\PycharmProjects\qqbot`（`qqbot.py`，Python + `qq-botpy`，558 行单文件）。本目录下的 `bot/` 是它的 Rust 重写版，与后端同属一个 Cargo 工作空间。
+
+## 一、为什么要重写，而不是直接改
+
+旧实现有三处架构问题，靠改配置解决不了：
+
+| 问题 | 旧做法 | 后果 |
+| --- | --- | --- |
+| 直连数据库 | `select_qq()` 用 `pymysql` 连 MySQL，`select app_qq inner join app_openid` | 机器人进程持有生产库账号；表结构一改就静默挂掉；绕过所有业务校验 |
+| 直连缓存 | 考试状态用 `redis.Redis(...)` 直接读写 | 状态散落在两个进程，重启/迁移即丢；无法审计 |
+| 自己签 token | `jwt.encode({openid, time}, md5("leinuococ"))` | 密钥硬编码在客户端；拿到这个脚本就能伪造任意用户身份调后端 |
+
+重写后只有一条规则：**机器人只通过 HTTP 调 om_backend，不碰任何存储。**
+
+## 二、鉴权模型
+
+```
+QQ 用户
+  │  群 @ / 单聊
+  ▼
+om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
+                                          │  后端查 qq_bindings
+                                          ▼
+                                    { bound, account_id, token }
+  │
+  └──(token: <用户 token>)──▶ /record、/user、/sure/win ……（与小程序同一套接口、同一套权限校验）
+```
+
+- **服务凭证 `BOT_API_KEY`** 只证明「这是受信任的机器人进程」，不绑定任何用户；
+- **用户 token** 由后端按 `accounts.openid` 签发，有效期 1 小时，payload 与小程序完全一致；
+- 机器人进程**不持有** `JWT_SECRET`，也不持有数据库口令。
+
+> `qq` 参数实际是 QQ 侧的 **openid**：群聊里是 `member_openid`，单聊里是 `user_openid`。二者不同，因此在群里绑定不会让单聊自动可用——这是 QQ 的 openid 机制决定的，旧版同样如此。
+
+### 为什么绑定要单开一个 `/bot/band`
+
+`PUT /app/band/qqbot` 要求调用方**就是**待绑定的那个微信用户（用 `auth.openid` 校验），机器人拿不到这个 token。`/bot/band` 改用服务凭证放行，但**仍然要求出示小程序里生成的 6 位验证码**——验证码只有该身份本人登录小程序后才能拿到，所以安全性没有下降。
+
+## 三、模块职责
+
+| 文件 | 职责 |
+| --- | --- |
+| `src/main.rs` | 启动、事件循环、并发信号量、回复发送（按消息独立计数 `msg_seq`） |
+| `src/config.rs` | 环境变量 |
+| `src/backend.rs` | om_backend 客户端：`/bot/*` 换身份 + 业务接口，统一包络解析 |
+| `src/qq/mod.rs` | `Chat`（群/单聊）、`IncomingMessage` |
+| `src/qq/api.rs` | OpenAPI v2：access_token 缓存、发文本、发图片（URL 或本地文件 base64） |
+| `src/qq/gateway.rs` | WebSocket：取地址 → HELLO → IDENTIFY → 心跳 → 事件分发，断线指数退避 |
+| `src/command.rs` | 指令解析（显式枚举 + 10 个单测）与文字菜单 |
+| `src/handlers.rs` | 指令执行：调接口、排版回复 |
+| `src/reply.rs` | 回复类型、成功横幅、JSON 容错取值 |
+
+## 四、指令与新老接口对照
+
+机器人侧全部改为 `/bot/*` + 新后端接口，旧 Django 路径不再使用。
+
+| 指令 | 旧调用 | 现在 | 鉴权 |
+| --- | --- | --- | --- |
+| `部落对战#我方#对手` | `POST record/` | `POST /record` | 用户 token |
+| `查询部落#标签` | `GET user/?tag=`（无 token） | `GET /bot/clan?tag=` | 服务凭证 |
+| `查询日记#标签#页码` | 拼 `119.91.53.206:20021` 图片地址 | 拼 `BOT_DIARY_IMAGE` 模板 | 无 |
+| `绑定小程序#身份号#验证码` | `PUT app/band/qqbot/`（无 token） | `PUT /bot/band` | 服务凭证 + 验证码 |
+| `解绑小程序` | `PUT app/band/qqbot/` | `PUT /app/band/qqbot` | 用户 token |
+| `我的身份` / `我的部落` | `GET qq/one/?qq=` | `GET /qq/one?qq=` | 用户 token |
+| `查权限编号` | `GET user/admin/power/` | `GET /user/admin/power` | 用户 token |
+| `添加部落#` / `添加虫子#` | `PUT user/` | `PUT /user` | 用户 token |
+| `重新登记#` | `POST record/delete/` | `POST /record/delete` | 用户 token |
+| `部落状态#标签#状态` | `POST user/update/state/` | `POST /user/update/state` | 用户 token |
+| `部落名字#标签#名字` | `POST user/update/name/` | `POST /user/update/name` | 用户 token |
+| `修改积分#标签#偏移#分数` | `POST score/change/` | `POST /score/change` | 用户 token |
+| `部落开战` | `GET time/lock/` | `GET /time/lock` | 用户 token |
+| `发布时间#` / `发布40时间#` | `POST time/`、`POST time/jin/` | `POST /time`、`POST /time/jin` | 用户 token |
+| `更新积分#标签` | `POST init/mysql/` | `POST /init/mysql` | 用户 token |
+| `逆转输赢#标签#偏移` | `POST record/opposite/` | `POST /record/opposite` | 用户 token |
+| `所有保赢` | `GET sure/win/all` | `GET /sure/win/all` | 用户 token |
+| `加保赢#标签#次数` | `POST sure/win/` | `POST /sure/win` | 用户 token |
+| `删保赢#id` | `GET sure/win/{id}/` | `GET /sure/win/{id}` | 用户 token |
+| `查保赢#标签` | `GET sure/win/?tag=` | `GET /sure/win?tag=` | 用户 token |
+| `联盟管理#联盟号` | `GET user/admin/?unionchoices=` | `GET /user/admin?unionchoices=` | 用户 token |
+| `添加管理#` / `删除管理#` | `PUT user/admin/` | `PUT /user/admin` | 用户 token |
+| `绑定联络员#` | `POST user/add/openid/` | `POST /user/add/openid` | 用户 token |
+| `删除联络员#` | `DELETE user/add/openid/` | `DELETE /user/add/openid` | 用户 token |
+| `联盟转移#标签#联盟号` | `PUT union/change/` | `PUT /union/change` | 用户 token |
+| `平衡积分#变动#临界` | `PUT all/score/update/` | `PUT /all/score/update` | 用户 token |
+| `开战时间` | `GET time/`（仅单聊） | `GET /time` | 用户 token |
+| `开始考试` / `开始考试#` / `我选N` | `GET examine/user/` + Redis | **未迁移**，回「考试功能未随数据迁移，暂不可用~」 | — |
+
+## 五、与旧版的行为差异
+
+### 有意改掉的问题
+
+1. **`msg_seq` 不再全局共享**。旧代码用模块级 `global _msg_seq` 自增，多人同时发指令时会串号，QQ 侧按 `(msg_id, msg_seq)` 去重，会把不同人的回复判成重复而丢弃。现在每条消息从 1 开始独立计数。
+2. **展示文案不再由机器人维护枚举表**。旧代码里 `union_choice` 元组只有 8 项，超出就 `IndexError`；现在直接用后端返回的 `tag__union` 中文标签。
+3. **指令解析与取值分离**。旧代码把「去空格后的串」同时用于匹配和取文本，导致 `添加部落#标签#带空格的部落名` 只有在不加空格时才正确。现在匹配用紧凑串，取名字/时间用原串（只归一全角 `#`）。
+4. **参数不齐时给用法**，不再一律回「程序错误~」。
+5. **`开战时间` 群里也能用**（旧版只在单聊注册这条指令）。
+6. **移除写死的开发环境判断**。旧代码有 `if base_file_path == "D:\Python\qqbot"` 只允许特定 openid，现改为 `BOT_ALLOWED_QQ` 白名单。
+7. **外部图片地址可配置**。旧代码写死 `119.91.53.206:8005` 与 `:20021`；现在菜单图/引导图支持 URL 或本地文件（本地文件走 base64 上传，不依赖公网图床），日记图支持 `{tag}`/`{page}` 模板，未配置时给明确提示。
+8. **`查询部落` 不再输出 `QQ：未绑定` 的假信息**，也不再暴露 QQ 号（该指令是公开查询，群里任何人都能发）。
+
+### 保留的旧行为
+
+- 成功回复仍带 `**********成功**********` 与 `********橘子科技********` 横幅；群聊文本前仍有一个换行。
+- 群聊只响应 @ 消息（`GROUP_AT_MESSAGE_CREATE`），单聊响应 `C2C_MESSAGE_CREATE`。
+- 被动回复沿用 `msg_id`，5 分钟内有效，同一 `msg_id` 最多 5 条。
+
+### 未迁移：考试模块
+
+`docs/migration.md` 写明数据迁移时跳过了 `app_questionchecked`、`app_answers`、`app_examinerecord`，新库（PostgreSQL `om`）里也确实没有对应表。没有题库就没有可判分的试卷，因此这三条指令不去伪造结果，直接回明确的不可用提示。若日后要恢复，需要：迁移三张表 → 在 `src/api` 下补 `/examine/user` 与判分接口 → 机器人侧加回 `开始考试` 分支。
+
+## 六、部署
+
+```bash
+# 1. 配置（根目录 .env，两个进程共用；也可给 bot 单独一份 bot/.env）
+#    BOT_API_KEY=<与后端一致>
+#    QQ_APP_ID=<appid>
+#    QQ_APP_SECRET=<secret>
+#    OM_API_BASE=http://127.0.0.1:8005
+
+# 2. 构建
+cargo build --release --workspace
+
+# 3. 启动（两个独立进程）
+./target/release/om_backend.exe
+./target/release/om_qqbot.exe
+```
+
+后端启动后可用下面两条命令自检：
+
+```bash
+# 未带凭证应 401
+curl -i "http://127.0.0.1:8005/bot/session?qq=1"
+
+# 带凭证应返回 bound 字段
+curl -H "x-bot-key: $BOT_API_KEY" "http://127.0.0.1:8005/bot/session?qq=<已绑定openid>"
+```
+
+## 七、配置项
+
+| 变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `BOT_API_KEY` | 空 | 必填。与后端一致；留空则 `/bot/*` 关闭 |
+| `QQ_APP_ID` / `QQ_APP_SECRET` | 空 | 必填。QQ 开放平台机器人凭证 |
+| `OM_API_BASE` | `http://127.0.0.1:8005` | 后端地址 |
+| `QQ_INTENTS` | `33554432` | 事件位，群聊+单聊 = `1 << 25` |
+| `BOT_HTTP_TIMEOUT_SECS` | `30` | 调后端超时 |
+| `BOT_MAX_CONCURRENCY` | `16` | 同时处理的指令数 |
+| `BOT_ALLOWED_QQ` | 空 | 白名单，逗号分隔；留空不限制 |
+| `BOT_MENU_IMAGE` | 空 | 「指令」回复图片，URL 或本地路径；留空回文字菜单 |
+| `BOT_BIND_IMAGE` | 空 | 未绑定提示的引导图 |
+| `BOT_DIARY_IMAGE` | 空 | 日记图片模板，支持 `{tag}`、`{page}` |
+
+## 八、排错
+
+| 现象 | 原因 |
+| --- | --- |
+| 启动即退出，提示缺少 `QQ_APP_ID` / `BOT_API_KEY` | `.env` 没读到。确认在仓库根目录启动，或 `bot/.env` 存在 |
+| 所有指令回「系统繁忙」 | 后端没起、`OM_API_BASE` 不对，或后端 `BOT_API_KEY` 与机器人不一致（日志里是 401） |
+| 回「身份验证失败…」 | 用户 token 过期（1 小时）或绑定被解除；重新绑定即可 |
+| 回「你还没有绑定小程序…」 | `qq_bindings` 没有该 openid。注意群聊与单聊的 openid 不同 |
+| 网关反复重连 | 看日志里的 `网关异常`：多为 intents 未开通或 access_token 取不到 |
+| 图片发不出 | 本地路径不存在或 URL 不可达；日志有 `读取图片 … 失败` / `上传图片未返回 file_info` |

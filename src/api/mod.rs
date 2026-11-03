@@ -6,6 +6,7 @@ use crate::state::SharedState;
 
 pub mod accounts;
 pub mod admins;
+pub mod bot;
 pub mod clans;
 pub mod dev;
 pub mod misc;
@@ -157,6 +158,11 @@ fn api_routes() -> Router<SharedState> {
         "/all/score/update",
         axum::routing::put(misc::bulk_score_update),
     );
+
+    // ---------------- QQ 机器人（服务凭证鉴权，非用户 token） ----------------
+    let router = both(router, "/bot/session", axum::routing::get(bot::session));
+    let router = both(router, "/bot/band", axum::routing::put(bot::band));
+    let router = both(router, "/bot/clan", axum::routing::get(bot::clan));
 
     router
 }

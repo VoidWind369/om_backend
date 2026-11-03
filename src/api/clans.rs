@@ -96,7 +96,7 @@ async fn contacts_for(state: &SharedState, tag: &str) -> AppResult<Vec<ContactEn
         .collect())
 }
 
-async fn clan_payload(state: &SharedState, clan: &Clan) -> AppResult<Value> {
+pub(crate) async fn clan_payload(state: &SharedState, clan: &Clan) -> AppResult<Value> {
     let contacts = contacts_for(state, &clan.tag).await?;
     Ok(clan_json(clan, &contacts))
 }

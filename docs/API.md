@@ -147,6 +147,30 @@
 > 只在内网测试时开启，正式环境必须 `DEV_LOGIN=0`；OAuth 上线后这条通道整体关闭。
 > 每次直登都会在日志里留一行 `身份直登 ip=… account=…`，便于事后追溯。
 
+## 机器人专用接口
+
+QQ 机器人不直连数据库，也不持有 `JWT_SECRET`。这一组接口用**服务凭证**鉴权（请求头 `x-bot-key`，对应配置 `BOT_API_KEY`），不校验用户 token。
+
+| 方法 | 路径 | 鉴权 | 参数 | 说明 |
+| --- | --- | --- | --- | --- |
+| GET | `/bot/session` | 服务凭证 | `qq` | QQ openid → 绑定身份 + 短期用户 token |
+| PUT | `/bot/band` | 服务凭证 | `qq`、`openid`、`code` | QQ 侧绑定小程序（仍校验验证码） |
+| GET | `/bot/clan` | 服务凭证 | `tag` | 公开查部落，返回结构与 `/user/` 一致 |
+
+- `qq` 实际是 QQ 侧 openid：群聊为 `member_openid`，单聊为 `user_openid`，二者不同。
+- `BOT_API_KEY` 留空时这三个接口一律 401「机器人接口未启用」。
+- 凭证比较为定长常量时间比较，避免按字节短路泄露前缀。
+
+`GET /bot/session` 返回：
+
+```json
+{ "code": true, "msg": "Ok", "data": { "bound": true, "account_id": 1055, "openid": "ochvo5…", "nickname": "折戟沉沙", "token": "eyJ0eXAi…" } }
+```
+
+未绑定时 `bound=false`，其余字段为 `null`。
+
+`PUT /bot/band` 与 `PUT /app/band/qqbot/` 的差别只有鉴权方式：后者要求调用方就是待绑定的微信用户，机器人拿不到该 token，因此改由服务凭证放行；验证码校验逻辑不变。
+
 ## 登记（核心）
 
 | 方法 | 路径 | 鉴权 | 参数 | 说明 |

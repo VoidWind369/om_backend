@@ -1,0 +1,652 @@
+//! 指令解析。
+//!
+//! 旧实现是一长串 `if '关键字' in content`，顺序即优先级。这里保留同样的
+//! 判定顺序（换成显式枚举，便于审计和单测），但把两件事理顺：
+//!
+//! 1. **匹配用「紧凑串」**：去掉所有空白、把 `井`/`＃` 归一成 `#`，
+//!    这样用户在手机上打全角符号、顺手加空格都不影响识别；
+//! 2. **取文本用「原串」**：部落名、开战时间这类字段要保留空格，
+//!    只把全角 `#` 归一，再做分割。
+//!
+//! 旧代码这两件事混在同一个字符串上，导致「添加部落#标签#带空格的部落名」
+//! 只有在不加空格时才正确。
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Command {
+    Menu,
+    Register {
+        tag: String,
+        opponent: Option<String>,
+    },
+    ClanInfo {
+        tag: String,
+    },
+    Diary {
+        tag: String,
+        page: Option<String>,
+    },
+    Bind {
+        account_id: String,
+        code: String,
+    },
+    Unbind,
+    Me,
+    Permissions,
+    AddClan {
+        tag: String,
+        name: String,
+        worm: bool,
+    },
+    ReRegister {
+        tag: String,
+    },
+    SetState {
+        tag: String,
+        state: String,
+    },
+    SetName {
+        tag: String,
+        name: String,
+    },
+    AdjustScore {
+        tag: String,
+        offset: Option<String>,
+        score: Option<String>,
+    },
+    OpenBattle,
+    PublishTime {
+        time: String,
+        is_40: bool,
+    },
+    RefreshScore {
+        tag: String,
+    },
+    Reverse {
+        tag: String,
+        offset: Option<String>,
+    },
+    AllTickets,
+    AddTicket {
+        tag: String,
+        num: String,
+    },
+    DeleteTicket {
+        id: String,
+    },
+    QueryTicket {
+        tag: String,
+    },
+    RemoveAdmin {
+        id: String,
+    },
+    AddAdmin {
+        id: String,
+        name: String,
+        powers: String,
+    },
+    ListAdmins {
+        alliance: String,
+    },
+    AddContact {
+        account_id: String,
+        tag: String,
+    },
+    RemoveContact {
+        account_id: String,
+        tag: String,
+    },
+    ChangeAlliance {
+        tag: String,
+        alliance: String,
+    },
+    BalanceScore {
+        delta: String,
+        max: String,
+    },
+    BattleTime,
+    /// 关键字命中但参数不够，回一句用法而不是「程序错误」
+    Invalid {
+        hint: &'static str,
+    },
+    /// 考试模块未随数据迁移，明确告知而不是装作不认识
+    ExamUnavailable,
+    Unknown,
+}
+
+/// 去空白 + 全角符号归一，用于「识别指令」
+pub fn compact(raw: &str) -> String {
+    raw.chars()
+        .filter(|ch| !ch.is_whitespace())
+        .map(|ch| match ch {
+            '井' => '#',
+            '＃' => '#',
+            other => other,
+        })
+        .collect()
+}
+
+/// 只归一分隔符、保留空白，用于「取文本参数」
+fn readable(raw: &str) -> String {
+    raw.replace('井', "#").replace('＃', "#")
+}
+
+fn parts(compact: &str) -> Vec<&str> {
+    compact.split('#').collect()
+}
+
+fn tag_of(parts: &[&str], index: usize) -> String {
+    format!("#{}", parts[index].trim())
+}
+
+/// 从保留空白的原串里取第 index 段
+fn text_part(raw: &str, index: usize) -> Option<String> {
+    readable(raw)
+        .split('#')
+        .nth(index)
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+pub fn parse(raw: &str) -> Command {
+    let compact = compact(raw);
+    let p = parts(&compact);
+
+    // 顺序与旧实现严格一致，避免「对战#」被「部落对战#」之外的规则抢先命中
+    if compact.contains("指令") {
+        return Command::Menu;
+    }
+
+    if compact.contains("部落对战#") || compact.contains("对战#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：部落对战#我方标签#对手标签",
+            };
+        };
+        let opponent = p
+            .get(2)
+            .filter(|value| !value.is_empty())
+            .map(|value| format!("#{}", value.trim()));
+        return Command::Register {
+            tag: tag_of(&p, 1),
+            opponent,
+        };
+    }
+
+    if compact.contains("查询部落#") || compact.contains("查部落#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：查询部落#部落标签",
+            };
+        };
+        return Command::ClanInfo { tag: tag_of(&p, 1) };
+    }
+
+    if compact.contains("查询日记#") || compact.contains("查日记#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：查询日记#部落标签#页码",
+            };
+        };
+        let page = p
+            .get(2)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.to_string());
+        return Command::Diary {
+            tag: tag_of(&p, 1),
+            page,
+        };
+    }
+
+    if compact.contains("绑定小程序#") {
+        let (Some(account_id), Some(code)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：绑定小程序#身份号#验证码",
+            };
+        };
+        return Command::Bind {
+            account_id: account_id.to_string(),
+            code: code.to_string(),
+        };
+    }
+
+    if compact.contains("解绑小程序") {
+        return Command::Unbind;
+    }
+
+    if compact.contains("我的身份") || compact.contains("我的部落") {
+        return Command::Me;
+    }
+
+    if compact.contains("查权限编号") {
+        return Command::Permissions;
+    }
+
+    if compact.contains("添加部落#") || compact.contains("添加虫子#") {
+        let (Some(tag), Some(name)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            text_part(raw, 2),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：添加部落#部落标签#部落名字",
+            };
+        };
+        return Command::AddClan {
+            tag: format!("#{}", tag.trim()),
+            name,
+            worm: compact.contains("添加虫子#"),
+        };
+    }
+
+    if compact.contains("重新登记#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：重新登记#部落标签",
+            };
+        };
+        return Command::ReRegister { tag: tag_of(&p, 1) };
+    }
+
+    if compact.contains("部落状态#") {
+        let (Some(_), Some(state)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：部落状态#部落标签#状态编号（0正常 1冻结 2寄生虫 3未加盟）",
+            };
+        };
+        return Command::SetState {
+            tag: tag_of(&p, 1),
+            state: state.to_string(),
+        };
+    }
+
+    if compact.contains("部落名字#") {
+        let (Some(tag), Some(name)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            text_part(raw, 2),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：部落名字#部落标签#新部落名字",
+            };
+        };
+        return Command::SetName {
+            tag: format!("#{}", tag.trim()),
+            name,
+        };
+    }
+
+    if compact.contains("修改积分#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：修改积分#部落标签#偏移轮数#分数",
+            };
+        };
+        return Command::AdjustScore {
+            tag: tag_of(&p, 1),
+            offset: p.get(2).filter(|v| !v.is_empty()).map(|v| v.to_string()),
+            score: p.get(3).filter(|v| !v.is_empty()).map(|v| v.to_string()),
+        };
+    }
+
+    if compact.contains("部落开战") {
+        return Command::OpenBattle;
+    }
+
+    // 旧版只在单聊里认这条，群聊发出来会落到「我还不会这个指令」。
+    // 这里放开：纯查询指令，群里也该能用。
+    if compact.contains("开战时间") {
+        return Command::BattleTime;
+    }
+
+    if compact.contains("发布时间#") || compact.contains("发布40时间#") {
+        let Some(time) = text_part(raw, 1) else {
+            return Command::Invalid {
+                hint: "指令格式：发布时间#2025/01/01 21:00:00",
+            };
+        };
+        return Command::PublishTime {
+            time: time.replace('：', ":"),
+            is_40: compact.contains("发布40时间#"),
+        };
+    }
+
+    if compact.contains("更新积分#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：更新积分#部落标签",
+            };
+        };
+        return Command::RefreshScore { tag: tag_of(&p, 1) };
+    }
+
+    if compact.contains("逆转输赢#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：逆转输赢#部落标签#偏移轮数",
+            };
+        };
+        return Command::Reverse {
+            tag: tag_of(&p, 1),
+            offset: p.get(2).filter(|v| !v.is_empty()).map(|v| v.to_string()),
+        };
+    }
+
+    if compact.contains("所有保赢") {
+        return Command::AllTickets;
+    }
+
+    if compact.contains("加保赢#") {
+        let (Some(_), Some(num)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：加保赢#部落标签#次数",
+            };
+        };
+        return Command::AddTicket {
+            tag: tag_of(&p, 1),
+            num: num.to_string(),
+        };
+    }
+
+    if compact.contains("删保赢#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：删保赢#逆转券id",
+            };
+        };
+        return Command::DeleteTicket {
+            id: p[1].to_string(),
+        };
+    }
+
+    if compact.contains("查保赢#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：查保赢#部落标签",
+            };
+        };
+        return Command::QueryTicket { tag: tag_of(&p, 1) };
+    }
+
+    if compact.contains("删除管理#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：删除管理#身份号",
+            };
+        };
+        return Command::RemoveAdmin {
+            id: p[1].to_string(),
+        };
+    }
+
+    if compact.contains("添加管理#") {
+        let (Some(id), Some(name), Some(powers)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            text_part(raw, 2),
+            p.get(3).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：添加管理#身份号#名字#权限编号（多个用逗号隔开）",
+            };
+        };
+        return Command::AddAdmin {
+            id: id.to_string(),
+            name,
+            powers: powers.replace('，', ","),
+        };
+    }
+
+    if compact.contains("联盟管理#") {
+        let Some(_) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：联盟管理#联盟编号",
+            };
+        };
+        return Command::ListAdmins {
+            alliance: p[1].to_string(),
+        };
+    }
+
+    if compact.contains("绑定联络员#") {
+        let (Some(account_id), Some(tag)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：绑定联络员#身份号#部落标签",
+            };
+        };
+        return Command::AddContact {
+            account_id: account_id.to_string(),
+            tag: format!("#{}", tag.trim()),
+        };
+    }
+
+    if compact.contains("删除联络员#") {
+        let (Some(account_id), Some(tag)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：删除联络员#身份号#部落标签",
+            };
+        };
+        return Command::RemoveContact {
+            account_id: account_id.to_string(),
+            tag: format!("#{}", tag.trim()),
+        };
+    }
+
+    if compact.contains("联盟转移#") {
+        let (Some(_), Some(alliance)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：联盟转移#部落标签#联盟编号",
+            };
+        };
+        return Command::ChangeAlliance {
+            tag: tag_of(&p, 1),
+            alliance: alliance.to_string(),
+        };
+    }
+
+    if compact.contains("平衡积分#") {
+        let (Some(delta), Some(max)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：平衡积分#积分变动#临界积分",
+            };
+        };
+        return Command::BalanceScore {
+            delta: delta.to_string(),
+            max: max.to_string(),
+        };
+    }
+
+    // 考试相关：题库（app_question/app_answers/app_examinerecord）在数据迁移时
+    // 明确跳过，新库没有对应表，因此这些指令没有可用的数据源。
+    if compact.contains("开始考试") || compact.starts_with("我选") {
+        return Command::ExamUnavailable;
+    }
+
+    Command::Unknown
+}
+
+/// 「指令」回复的文字菜单（无图片时的兜底，也是指令的唯一说明来源）
+pub const HELP: &[(&str, &str)] = &[
+    ("部落对战#我方标签#对手标签", "登记本轮对战"),
+    ("查询部落#部落标签", "查部落积分、联盟、联络员"),
+    ("查询日记#部落标签#页码", "查对战日记图片"),
+    ("我的身份", "查绑定身份与名下部落"),
+    ("绑定小程序#身份号#验证码", "把 QQ 绑定到小程序身份"),
+    ("解绑小程序", "解除绑定"),
+    ("查权限编号", "列出后台权限编号"),
+    ("添加部落#标签#名字", "登记新部落"),
+    ("添加虫子#标签#名字", "登记寄生虫"),
+    ("重新登记#部落标签", "删除本轮登记后重登"),
+    ("部落状态#标签#状态编号", "0正常 1冻结 2寄生虫 3未加盟"),
+    ("部落名字#标签#新名字", "改部落名"),
+    ("修改积分#标签#偏移轮数#分数", "单条记录积分修正"),
+    ("更新积分#部落标签", "按历史记录重算积分"),
+    ("逆转输赢#标签#偏移轮数", "逆转一条对战结果"),
+    ("联盟转移#标签#联盟编号", "换联盟并重算积分"),
+    ("平衡积分#积分变动#临界积分", "批量抬高本联盟低分部落"),
+    ("部落开战", "开启下一轮"),
+    ("开战时间", "查当前轮次与比大小"),
+    ("发布时间#时间", "发布 50 时间"),
+    ("发布40时间#时间", "发布 40 时间"),
+    ("所有保赢", "查未使用的逆转券"),
+    ("加保赢#部落标签#次数", "发逆转券"),
+    ("删保赢#逆转券id", "删一张逆转券"),
+    ("查保赢#部落标签", "查某部落的逆转券"),
+    ("联盟管理#联盟编号", "查某联盟的管理员"),
+    ("添加管理#身份号#名字#权限", "新增/修改管理员"),
+    ("删除管理#身份号", "取消管理员"),
+    ("绑定联络员#身份号#标签", "给部落加联络员"),
+    ("删除联络员#身份号#标签", "移除联络员"),
+];
+
+/// 渲染文字菜单
+pub fn menu_text() -> String {
+    let mut out = String::from("**********指令说明**********\n");
+    for (syntax, desc) in HELP {
+        out.push_str(syntax);
+        out.push('\n');
+        out.push_str("  └ ");
+        out.push_str(desc);
+        out.push('\n');
+    }
+    out.push_str("********橘子科技********");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(text: &str) -> String {
+        compact(text)
+    }
+
+    #[test]
+    fn normalizes_whitespace_and_fullwidth_hash() {
+        assert_eq!(c("部落对战＃ ABC ＃ DEF"), "部落对战#ABC#DEF");
+        assert_eq!(c("部落对战井 ABC"), "部落对战#ABC");
+        assert_eq!(c(" 我的身份 "), "我的身份");
+    }
+
+    #[test]
+    fn parses_battle_with_and_without_opponent() {
+        assert_eq!(
+            parse("部落对战#ABC#DEF"),
+            Command::Register {
+                tag: "#ABC".into(),
+                opponent: Some("#DEF".into())
+            }
+        );
+        assert_eq!(
+            parse("对战#ABC"),
+            Command::Register {
+                tag: "#ABC".into(),
+                opponent: None
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_spaces_in_clan_name() {
+        assert_eq!(
+            parse("添加部落#ABC#My Clan"),
+            Command::AddClan {
+                tag: "#ABC".into(),
+                name: "My Clan".into(),
+                worm: false
+            }
+        );
+    }
+
+    #[test]
+    fn detects_worm_variant() {
+        match parse("添加虫子#ABC#寄生虫部落") {
+            Command::AddClan { worm, .. } => assert!(worm),
+            other => panic!("期望 AddClan，实际 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn precedence_matches_legacy_order() {
+        // 「发布40时间#」不能被「发布时间#」先吃掉
+        match parse("发布40时间#21:00") {
+            Command::PublishTime { is_40, .. } => assert!(is_40),
+            other => panic!("期望 PublishTime，实际 {other:?}"),
+        }
+        // 「所有保赢」是独立指令，不是「加保赢」
+        assert_eq!(parse("所有保赢"), Command::AllTickets);
+        // 「更新积分#」与「修改积分#」不互相干扰
+        assert!(matches!(
+            parse("更新积分#ABC"),
+            Command::RefreshScore { .. }
+        ));
+        assert!(matches!(
+            parse("修改积分#ABC#1#2"),
+            Command::AdjustScore { .. }
+        ));
+        // 开战时间是纯查询，群里也要认
+        assert_eq!(parse("开战时间"), Command::BattleTime);
+    }
+
+    #[test]
+    fn score_command_defaults_are_optional() {
+        assert_eq!(
+            parse("修改积分#ABC"),
+            Command::AdjustScore {
+                tag: "#ABC".into(),
+                offset: None,
+                score: None
+            }
+        );
+    }
+
+    #[test]
+    fn admin_powers_accept_chinese_comma() {
+        assert_eq!(
+            parse("添加管理#12#张三#1，2，3"),
+            Command::AddAdmin {
+                id: "12".into(),
+                name: "张三".into(),
+                powers: "1,2,3".into()
+            }
+        );
+    }
+
+    #[test]
+    fn missing_arguments_gives_usage_hint() {
+        // 光有前缀没有标签：给用法，而不是「程序错误」
+        assert!(matches!(parse("部落对战#"), Command::Invalid { .. }));
+        assert!(matches!(parse("绑定小程序#1"), Command::Invalid { .. }));
+        // 完全没有分隔符时走兜底话术，与旧版一致
+        assert_eq!(parse("部落对战"), Command::Unknown);
+    }
+
+    #[test]
+    fn unknown_text_falls_back() {
+        assert_eq!(parse("你好"), Command::Unknown);
+    }
+
+    #[test]
+    fn exam_commands_report_unavailable() {
+        assert_eq!(parse("开始考试"), Command::ExamUnavailable);
+        assert_eq!(parse("开始考试#123"), Command::ExamUnavailable);
+        assert_eq!(parse("我选2"), Command::ExamUnavailable);
+    }
+}

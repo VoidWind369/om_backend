@@ -1,3 +1,11 @@
+[workspace]
+# 服务端（本包）与 QQ 机器人（bot/）同一个工作空间，共享 target/ 与 Cargo.lock。
+# 默认成员只放服务端，保证 `cargo run` / `cargo build` 行为与拆分前一致；
+# 需要连着机器人一起构建时用 `cargo build --workspace`。
+members = ["bot"]
+default-members = ["."]
+resolver = "2"
+
 [package]
 name = "om_backend"
 version = "0.1.0"

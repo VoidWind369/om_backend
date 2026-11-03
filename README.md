@@ -38,6 +38,14 @@ src/
   api/                 路由与处理函数，按业务域拆分
   bin/import_dump.rs   旧 MySQL 转储 -> PostgreSQL
   bin/issue_token.rs   联调用 token 签发
+bot/                   QQ 机器人（独立 crate，同一工作空间）
+  src/main.rs          事件循环、并发控制
+  src/config.rs        环境变量配置
+  src/backend.rs       om_backend 客户端（/bot/* 换身份 + 业务接口）
+  src/qq/              QQ OpenAPI v2：网关、消息、图片上传
+  src/command.rs       指令解析（含单测）
+  src/handlers.rs      指令执行与排版
+  src/reply.rs         回复类型与成功/错误排版
 migrations/            建表 SQL（语义化命名）
 web/                   Web 后台（原生 ES Modules + CSS，无构建）
   index.html           登录门 + 外壳 + 视图挂载点
@@ -101,6 +109,27 @@ bash scripts/smoke.sh      # 需 psql 在 PATH 中，服务已启动
 | `CORS_ALLOW_ORIGIN` | `*` | 跨域来源 |
 | `WEB_DIR` | `web` | 静态前端目录；不存在时只提供 API |
 | `DEV_LOGIN` | `0` | `1` 时开启 `/dev/token/` 身份直登——**任何来源、任意身份都能换 token**。仅供测试，正式必须为 0 |
+| `BOT_API_KEY` | 空 | QQ 机器人服务凭证。留空则 `/bot/*` 整体关闭 |
+| `QQ_APP_ID` / `QQ_APP_SECRET` | 空 | QQ 开放平台机器人凭证（仅机器人进程读取） |
+| `OM_API_BASE` | `http://127.0.0.1:8005` | 机器人访问后端用的地址 |
+
+## QQ 机器人
+
+旧机器人（`E:\PycharmProjects\qqbot\qqbot.py`，Python + `qq-botpy`）已迁移到同一工作空间的 `bot/` crate，并改成**只走 HTTP**：
+
+- 不再直连 MySQL 查 `app_qq`，改为调 `GET /bot/session?qq=` 由后端把 QQ openid 翻译成身份；
+- 不再直连 Redis 存考试状态（该模块数据本就没迁移，指令会明确回「暂不可用」）；
+- 不再自己用写死的密钥签 JWT，改为后端签发短期 token，权限判定与小程序完全一致。
+
+> 机器人进程里既没有数据库口令，也没有 `JWT_SECRET`。即使机器人机器被攻破，攻击面也只是「能调机器人接口」，而不是「能伪造任意用户身份」。
+
+```bash
+cargo build --workspace          # 服务端 + 机器人一起构建
+cargo run -p om_qqbot            # 启动机器人（从仓库根目录读 .env）
+cargo test -p om_qqbot           # 指令解析单测
+```
+
+工作原理、全部指令与新老接口对照见 [`docs/BOT.md`](docs/BOT.md)。
 
 ## Web 后台
 

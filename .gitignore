@@ -4,3 +4,6 @@
 .workbuddy/
 .tmp/
 /backups/
+
+# 机器人独立部署时可能自带一份环境文件
+/bot/.env
