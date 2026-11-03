@@ -1,0 +1,101 @@
+/* ==========================================================================
+   Design tokens · 联盟作战台
+   方向：工业实用（Industrial / utilitarian）
+   暖近黑底 + 琥珀橙单强调色 + 发丝边框 + 等宽数字
+   所有颜色/字阶/间距只在此处定义，组件层禁止硬编码色值。
+   ========================================================================== */
+
+:root {
+  color-scheme: dark;
+
+  /* ---- 表面与描边：四级表面 + 三级发丝线 ---- */
+  --bg: #0a0a0b;
+  --bg-deep: #070708;
+  --surface: #111114;
+  --surface-2: #16161a;
+  --surface-3: #1c1c22;
+  --line: rgba(241, 237, 229, 0.08);
+  --line-2: rgba(241, 237, 229, 0.15);
+  --line-3: rgba(241, 237, 229, 0.3);
+
+  /* ---- 文字：暖调近白，不用纯白 ---- */
+  --text: #f1ede5;
+  --text-2: #aea79c;
+  --text-3: #7b756c;
+
+  /* ---- 强调色：单页唯一，只给关键动作 ---- */
+  --accent: #ff6a2b;
+  --accent-dim: #c9481a;
+  --accent-soft: rgba(255, 106, 43, 0.12);
+  --accent-ink: #170a03;
+
+  /* ---- 语义状态色：只表达含义，不参与装饰 ---- */
+  --win: #4ec98a;
+  --lose: #ef5b52;
+  --freeze: #5aa6f2;
+  --worm: #a97bf0;
+  --partner: #e8b23c;
+  --idle: #8b857b;
+
+  /* ---- 字体：展示字用 DIN 系（Bahnschrift），正文中文黑体，数字等宽 ---- */
+  --font-display: "Bahnschrift", "DIN Alternate", "Oswald", "Noto Sans SC",
+    "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-body: "Source Han Sans SC", "Noto Sans SC", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "SFMono-Regular", "Consolas",
+    "Menlo", monospace;
+
+  /* ---- 字阶：1.25 模块化 ---- */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-base: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 25px;
+  --fs-3xl: 31px;
+  --fs-4xl: 39px;
+  --fs-5xl: 49px;
+
+  /* ---- 间距梯度 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --sp-7: 48px;
+  --sp-8: 64px;
+
+  /* ---- 圆角：工业方向保持锐利 ---- */
+  --r-1: 2px;
+  --r-2: 4px;
+  --r-3: 8px;
+  --r-pill: 999px;
+
+  /* ---- 阴影：三级高度，带环境色 ---- */
+  --shadow-1: 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-2: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --shadow-3: 0 28px 80px rgba(0, 0, 0, 0.6);
+
+  /* ---- 动效 ---- */
+  --dur-fast: 160ms;
+  --dur: 280ms;
+  --dur-slow: 520ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+
+  /* ---- 布局常量 ---- */
+  --rail-w: 78px;
+  --top-h: 64px;
+  --maxw: 1360px;
+}
+
+/* ---- 小屏：正文与表格字号上调一档，13px 在手机上读起来太吃力 ---- */
+@media (max-width: 560px) {
+  :root {
+    --fs-md: 14px;
+    --fs-base: 15px;
+    --fs-lg: 17px;
+  }
+}

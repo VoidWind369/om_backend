@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="部落冲突国服联盟作战台：登记、核账、逆转与轮次指挥" />
+    <title>联盟作战台 · OM</title>
+    <link rel="stylesheet" href="/styles/tokens.css" />
+    <link rel="stylesheet" href="/styles/base.css" />
+    <link rel="stylesheet" href="/styles/components.css" />
+    <link rel="stylesheet" href="/styles/pages.css" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0b'/%3E%3Cpath d='M0 0h32v22l-10 10H0z' fill='%23ff6a2b'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div class="grain" aria-hidden="true"></div>
+
+    <!-- 登录门：没有有效 token 时的第一屏 -->
+    <section class="gate" id="gate" hidden aria-labelledby="gateTitle">
+      <div class="gate__brand">
+        <div class="eyebrow">OM / ALLIANCE OPS</div>
+        <h1 class="gate__title" id="gateTitle">联盟<br /><em>作战台</em></h1>
+        <p class="gate__lead">
+          每一轮开战前，把对手登记进来；开战后，一条条核对上去。
+          登记、核账、逆转、轮次指挥，都在同一张台面上。
+        </p>
+        <div class="gate__stats">
+          <div class="gate__stat"><b id="gateRound">—</b><span>当前轮次</span></div>
+          <div class="gate__stat"><b id="gateVersion">—</b><span>接口版本</span></div>
+          <div class="gate__stat"><b id="gateOnline">—</b><span>服务状态</span></div>
+        </div>
+      </div>
+
+      <form class="gate__form" id="gateForm" novalidate>
+        <div class="gate__form-head">
+          <h2 class="gate__form-title">接入身份</h2>
+          <p class="hint">小程序端走微信登录；浏览器端在微信网页授权接入前，先用身份号进入。</p>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="gateOpenid">身份号 / 部落标签</label>
+          <input
+            class="input input--mono"
+            id="gateOpenid"
+            name="openid"
+            autocomplete="username"
+            autocapitalize="characters"
+            spellcheck="false"
+            placeholder="1202 或 #2Y0LUYQ8"
+          />
+          <p class="hint">填标签会取该部落的第一个联络员身份。</p>
+        </div>
+
+        <button class="btn btn--primary btn--block" type="submit" id="gateSubmit">进入作战台</button>
+        <p class="hint hint--err" id="gateError" hidden></p>
+
+        <details class="gate__switch">
+          <summary>已有 token？直接粘贴</summary>
+          <div class="gate__switch-body">
+            <div class="field">
+              <label class="field__label" for="gateToken">JWT Token</label>
+              <input
+                class="input input--mono"
+                id="gateToken"
+                name="token"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="eyJhbGciOi..."
+              />
+            </div>
+            <button class="btn btn--block" type="button" id="gateTokenBtn">用该 token 进入</button>
+            <p class="hint">token 有效期 1 小时，小程序里已签发的 token 在这里同样可用。</p>
+          </div>
+        </details>
+
+        <p class="gate__note gate__note--warn">
+          测试阶段：填身份号直接进入，尚未接入微信网页授权，也没有二次校验。
+          请勿把本页地址公开到联盟之外。
+        </p>
+      </form>
+    </section>
+
+    <!-- 应用外壳 -->
+    <div class="app" id="app" hidden>
+      <header class="topbar">
+        <a class="brand" href="#/desk" aria-label="回到指挥台">
+          <span class="brand__mark">OM</span>
+          <span class="brand__name">联盟作战台</span>
+        </a>
+        <div class="topbar__spacer"></div>
+        <div class="round-chip" title="当前轮次编号">
+          <span class="round-chip__label">轮次</span>
+          <span class="round-chip__id" id="roundId">—</span>
+        </div>
+        <div class="clock" id="clock" data-mode="idle" title="距本轮开战">
+          <span class="clock__label" id="clockLabel">距开战</span>
+          <strong class="clock__time" id="clockTime">--:--:--</strong>
+        </div>
+        <button class="who" id="whoBtn" type="button" aria-expanded="false" aria-controls="whoPop">
+          <span class="who__dot" aria-hidden="true"></span>
+          <span class="who__name" id="whoName">—</span>
+        </button>
+      </header>
+
+      <nav class="rail" aria-label="主导航">
+        <a class="rail__item" href="#/desk" data-nav="desk">
+          <span class="rail__idx">01</span><span class="rail__label">指挥台</span>
+        </a>
+        <a class="rail__item" href="#/register" data-nav="register">
+          <span class="rail__idx">02</span><span class="rail__label">登记</span>
+        </a>
+        <a class="rail__item" href="#/records" data-nav="records">
+          <span class="rail__idx">03</span><span class="rail__label">记录</span>
+        </a>
+        <a class="rail__item" href="#/clans" data-nav="clans">
+          <span class="rail__idx">04</span><span class="rail__label">部落</span>
+        </a>
+        <a class="rail__item" href="#/ops" data-nav="ops">
+          <span class="rail__idx">05</span><span class="rail__label">运营</span>
+        </a>
+        <div class="rail__foot" id="railFoot">v0.1</div>
+      </nav>
+
+      <main class="view" id="view" tabindex="-1"></main>
+    </div>
+
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+    <div id="layer"></div>
+
+    <script type="module" src="/scripts/main.js"></script>
+  </body>
+</html>
