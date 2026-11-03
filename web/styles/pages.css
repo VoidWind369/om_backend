@@ -83,7 +83,7 @@
 
 .round-chip__label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -110,7 +110,7 @@
 
 .clock__label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -267,14 +267,14 @@
 
 .rail__idx {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.1em;
   opacity: 0.75;
 }
 
 .rail__label {
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 13px;
   letter-spacing: 0.08em;
 }
 
@@ -298,7 +298,7 @@
   padding: var(--sp-3) 0;
   text-align: center;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.08em;
   color: var(--text-3);
 }
@@ -797,7 +797,7 @@
 
 .brief__cell dt {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -934,7 +934,7 @@
 
 .cell__label {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 13px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -1203,7 +1203,7 @@
   }
 
   .rail__label {
-    font-size: 11px;
+    font-size: 13px;
   }
 
   .rail__foot {
