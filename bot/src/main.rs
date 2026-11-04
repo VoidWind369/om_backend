@@ -19,7 +19,7 @@ use backend::Backend;
 use config::Config;
 use handlers::Handler;
 use qq::{Api, Chat, Event, IncomingMessage};
-use reply::Reply;
+use reply::{with_test_tag, Reply};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -67,6 +67,7 @@ async fn main() -> anyhow::Result<()> {
             Event::Message(message) => {
                 let handler = handler.clone();
                 let permits = permits.clone();
+                let test_tag = config.test_tag.clone();
                 tokio::spawn(async move {
                     let Ok(_permit) = permits.acquire_owned().await else {
                         return;
@@ -76,7 +77,9 @@ async fn main() -> anyhow::Result<()> {
                         return;
                     }
                     let api = handler.api().clone();
-                    if let Err(err) = send_replies(&api, &message, replies).await {
+                    if let Err(err) =
+                        send_replies(&api, &message, replies, test_tag.as_deref()).await
+                    {
                         tracing::warn!(
                             error = %err,
                             msg_id = %message.msg_id,
@@ -100,6 +103,7 @@ async fn send_replies(
     api: &Api,
     message: &IncomingMessage,
     replies: Vec<Reply>,
+    test_tag: Option<&str>,
 ) -> anyhow::Result<()> {
     let is_group = matches!(message.chat, Chat::Group { .. });
     let mut seq: i64 = 0;
@@ -108,12 +112,13 @@ async fn send_replies(
         seq += 1;
 
         if let Some(source) = reply.image_source() {
-            api.send_image(&message.chat, &message.msg_id, seq, &source)
+            api.send_image(&message.chat, &message.msg_id, seq, &source, test_tag)
                 .await?;
             continue;
         }
 
         if let Some(text) = reply.render(is_group) {
+            let text = with_test_tag(text, test_tag);
             api.send_text(&message.chat, &message.msg_id, seq, &text)
                 .await?;
         }

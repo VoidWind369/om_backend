@@ -184,6 +184,8 @@ impl Api {
         msg_id: &str,
         seq: i64,
         image: &ImageSource,
+        // 测试标识，作为富媒体消息的可选文本；None 时 payload 与原来完全一致
+        content: Option<&str>,
     ) -> anyhow::Result<()> {
         let mut payload = json!({ "file_type": 1, "srv_send_msg": false });
         match image {
@@ -204,12 +206,15 @@ impl Api {
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("上传图片未返回 file_info：{uploaded}"))?;
 
-        let message = json!({
+        let mut message = json!({
             "msg_type": 7,
             "media": { "file_info": file_info },
             "msg_id": msg_id,
             "msg_seq": seq,
         });
+        if let Some(text) = content.filter(|text| !text.is_empty()) {
+            message["content"] = json!(text);
+        }
         self.post_json(&chat.message_path(), message).await?;
         Ok(())
     }

@@ -26,6 +26,10 @@ pub struct Config {
     pub menu_image: Option<String>,
     /// 「查询日记」图片服务地址模板，支持 {tag} 与 {page} 占位。留空表示未部署
     pub diary_image: Option<String>,
+    /// 测试标识：追加到每条回复末尾（独立一行），用于与生存环境的返回区分。
+    /// 未配置时默认「【测试】」；显式置空（BOT_TEST_TAG=）则关闭，
+    /// 关闭后输出与生存环境逐字一致。
+    pub test_tag: Option<String>,
     /// 同时处理的指令上限，防止突发消息打满后端连接
     pub max_concurrency: usize,
 }
@@ -75,6 +79,14 @@ impl Config {
             allowed_qq,
             menu_image: optional("BOT_MENU_IMAGE"),
             diary_image: optional("BOT_DIARY_IMAGE"),
+            // 未配置 = 默认开启测试标识；显式写成空值 = 关闭（与生存环境逐字一致）
+            test_tag: match env::var("BOT_TEST_TAG") {
+                Ok(raw) => {
+                    let tag = raw.trim().to_string();
+                    if tag.is_empty() { None } else { Some(tag) }
+                }
+                Err(_) => Some("【测试】".to_string()),
+            },
             max_concurrency: var_or("BOT_MAX_CONCURRENCY", "16").parse().unwrap_or(16),
         })
     }

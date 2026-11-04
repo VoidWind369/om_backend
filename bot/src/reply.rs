@@ -61,6 +61,46 @@ impl Reply {
     }
 }
 
+/// 在渲染完成的文本末尾追加测试标识（独立一行）。
+/// 正文排版一个字符都不动；`tag` 为 None 时原样返回，
+/// 保证关闭开关后输出与生存环境逐字一致。
+pub fn with_test_tag(rendered: String, tag: Option<&str>) -> String {
+    match tag {
+        Some(tag) if !tag.is_empty() => format!("{rendered}\n{tag}"),
+        _ => rendered,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_off_keeps_rendered_text_verbatim() {
+        let rendered = Reply::ok("部落标签：#ABC\n名字：测试\n").render(true).unwrap();
+        assert_eq!(with_test_tag(rendered.clone(), None), rendered);
+        assert_eq!(with_test_tag(rendered.clone(), Some("")), rendered);
+    }
+
+    #[test]
+    fn tag_on_only_appends_one_line() {
+        // 成功横幅 + 群聊前置换行的排版必须完整保留，只在末尾多一行
+        let rendered = Reply::ok("部落标签：#ABC\n").render(true).unwrap();
+        let tagged = with_test_tag(rendered.clone(), Some("【测试】"));
+        assert!(tagged.starts_with(&rendered), "正文前缀被改动");
+        assert_eq!(tagged, format!("{rendered}\n【测试】"));
+        assert!(tagged.starts_with("\n**********成功**********\n"));
+        assert!(tagged.contains("********橘子科技********\n【测试】"));
+    }
+
+    #[test]
+    fn plain_reply_keeps_its_layout() {
+        let rendered = Reply::plain("系统繁忙，请稍后再试~").render(false).unwrap();
+        let tagged = with_test_tag(rendered.clone(), Some("【测试】"));
+        assert_eq!(tagged, "系统繁忙，请稍后再试~\n【测试】");
+    }
+}
+
 /// 安全取 JSON 字段：字符串/数字/布尔都转成文本，缺失返回空串。
 ///
 /// 旧代码直接下标取值，字段缺失就是 KeyError → 「程序错误~」；
