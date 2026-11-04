@@ -492,15 +492,11 @@ pub const HELP: &[(&str, &str)] = &[
 
 /// 渲染文字菜单
 pub fn menu_text() -> String {
-    let mut out = String::from("**********指令说明**********\n");
+    let mut out = String::from("## 指令说明\n");
     for (syntax, desc) in HELP {
-        out.push_str(syntax);
-        out.push('\n');
-        out.push_str("  └ ");
-        out.push_str(desc);
-        out.push('\n');
+        out.push_str(&format!("\n**{syntax}**\n{desc}\n"));
     }
-    out.push_str("********橘子科技********");
+    out.push_str("\n***\n橘子科技");
     out
 }
 

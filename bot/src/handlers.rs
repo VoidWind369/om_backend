@@ -49,7 +49,7 @@ impl Handler {
             Command::Menu => return self.menu(),
             Command::ClanInfo { tag } => {
                 return match self.backend.clan(tag).await {
-                    Ok(data) => vec![Reply::ok(self.render_clan(&data))],
+                    Ok(data) => vec![Reply::markdown(self.render_clan(&data))],
                     Err(err) => self.fail(err),
                 };
             }
@@ -87,7 +87,7 @@ impl Handler {
             Ok(bytes) => vec![Reply::image(bytes)],
             Err(err) => {
                 tracing::error!(error = %err, "生成指令图片失败，回退文字菜单");
-                vec![Reply::plain(command::menu_text())]
+                vec![Reply::markdown(command::menu_text())]
             }
         }
     }
@@ -139,7 +139,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(self.render_me(&data))]
+                vec![Reply::markdown(self.render_me(&data))]
             }
 
             Command::Permissions => {
@@ -147,15 +147,15 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                let mut out = String::new();
+                let mut out = String::from("## 权限编号\n");
                 for item in data.as_array().cloned().unwrap_or_default() {
                     out.push_str(&format!(
-                        "{}|{}\n",
+                        "\n**{}**：{}\n",
                         piece(&item, "/id"),
                         piece(&item, "/name")
                     ));
                 }
-                vec![Reply::ok(out)]
+                vec![Reply::markdown(out)]
             }
 
             Command::AddClan { tag, name, worm } => {
@@ -331,17 +331,17 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                let mut out = String::from("标签|名字|联盟|次数\n");
+                let mut out = String::from("## 所有保赢\n\n标签 | 名字 | 联盟 | 次数\n");
                 for item in data.as_array().cloned().unwrap_or_default() {
                     out.push_str(&format!(
-                        "{}|{}|{}|{}\n\n",
+                        "\n{} | {} | {} | **{}**\n",
                         piece(&item, "/tag__tag"),
                         piece(&item, "/tag__name"),
                         piece(&item, "/tag__union"),
                         piece(&item, "/num")
                     ));
                 }
-                vec![Reply::ok(out)]
+                vec![Reply::markdown(out)]
             }
 
             Command::AddTicket { tag, num } => {
@@ -386,23 +386,23 @@ impl Handler {
                 }
                 let first = &tickets[0];
                 let mut out = format!(
-                    "\n部落标签：{}\n部落名字：{}\n部落状态：{}\n部落联盟：{}",
+                    "## 保赢明细\n\n**部落标签**：{}\n**部落名字**：{}\n**部落状态**：{}\n**部落联盟**：{}",
                     piece(first, "/tag/tag"),
                     piece(first, "/tag/name"),
                     piece(first, "/tag/state"),
                     piece(first, "/tag/union")
                 );
-                out.push_str("\n\n********明细如下********\nid|添加日期|使用日期\n\n");
+                out.push_str("\n\n***\n\nid | 添加日期 | 使用日期\n");
                 for item in &tickets {
                     let used = piece(item, "/time");
                     out.push_str(&format!(
-                        "{}|{}|{}\n\n",
+                        "\n{} | {} | {}\n",
                         piece(item, "/id"),
                         piece(item, "/create_time"),
                         if used.is_empty() { "待用".to_string() } else { used }
                     ));
                 }
-                vec![Reply::ok(out)]
+                vec![Reply::markdown(out)]
             }
 
             Command::RemoveAdmin { id } => {
@@ -465,18 +465,18 @@ impl Handler {
                     return vec![Reply::plain("该联盟无管理")];
                 }
                 let mut out = format!(
-                    "\n所属联盟：{}\n\n********管理如下********\n",
+                    "## 联盟管理\n\n**所属联盟**：{}\n",
                     piece(&admins[0], "/union")
                 );
                 for item in &admins {
                     out.push_str(&format!(
-                        "{}[{}]{}\n\n",
+                        "\n***\n\n**{}**[{}]\n权限：{}\n",
                         piece(item, "/name"),
                         piece(item, "/openid"),
                         render_power_list(item, "/admin_power")
                     ));
                 }
-                vec![Reply::ok(out)]
+                vec![Reply::markdown(out)]
             }
 
             Command::AddContact { account_id, tag } => {
@@ -571,7 +571,7 @@ impl Handler {
                     .unwrap_or(false);
                 let starts_at = piece(&data, "/time");
                 let mut out = format!(
-                    "人数：50人\n轮数：{}\n时间：{}\n**********比大小**********\nZ盟：{}\n橘盟：{}\n",
+                    "## 开战时间\n\n**人数**：50人\n**轮数**：{}\n**时间**：{}\n\n***\n\n**比大小**\nZ盟：{}\n橘盟：{}\n",
                     piece(&data, "/id"),
                     starts_at,
                     if judge { "小" } else { "大" },
@@ -663,9 +663,9 @@ impl Handler {
                 ));
             }
 
-            out.push_str("**********注意**********\n");
+            out.push_str("\n***\n\n> **注意**\n");
             out.push_str(&format!(
-                "对手上轮匹配：{}\n",
+                "> 对手上轮匹配：{}\n",
                 piece(data, "/opponent_last_state")
             ));
         }
@@ -674,14 +674,14 @@ impl Handler {
     }
 
     fn render_clan(&self, data: &Value) -> String {
-        let mut out = String::new();
-        out.push_str(&format!("部落标签：{}\n", piece(data, "/tag")));
-        out.push_str(&format!("部落名字：{}\n", piece(data, "/name")));
-        out.push_str(&format!("部落积分：{}\n", piece(data, "/score")));
-        out.push_str(&format!("合作积分：{}\n", piece(data, "/partner_score")));
-        out.push_str(&format!("所属联盟：{}\n", piece(data, "/union")));
-        out.push_str(&format!("部落状态：{}\n", piece(data, "/state")));
-        out.push_str(&format!("加盟时间：{}\n", piece(data, "/create_time")));
+        let mut out = String::from("## 部落信息\n\n");
+        out.push_str(&format!("**部落标签**：{}\n", piece(data, "/tag")));
+        out.push_str(&format!("**部落名字**：{}\n", piece(data, "/name")));
+        out.push_str(&format!("**部落积分**：{}\n", piece(data, "/score")));
+        out.push_str(&format!("**合作积分**：{}\n", piece(data, "/partner_score")));
+        out.push_str(&format!("**所属联盟**：{}\n", piece(data, "/union")));
+        out.push_str(&format!("**部落状态**：{}\n", piece(data, "/state")));
+        out.push_str(&format!("**加盟时间**：{}\n", piece(data, "/create_time")));
 
         let mut ids = String::from("|");
         for item in data
@@ -694,7 +694,7 @@ impl Handler {
             ids.push('|');
         }
         out.push_str(&format!(
-            "身份号：{}\n",
+            "**身份号**：{}\n",
             if ids == "|" { "未绑定".to_string() } else { ids }
         ));
 
@@ -703,7 +703,7 @@ impl Handler {
 
     fn render_me(&self, data: &Value) -> String {
         let mut out = format!(
-            "\n身份号：{}\n\n********部落如下********\n",
+            "## 我的身份\n\n**身份号**：{}\n\n***\n",
             piece(data, "/openid/id")
         );
 
@@ -720,7 +720,7 @@ impl Handler {
 
         for item in &users {
             out.push_str(&format!(
-                "{}\n{}|{}|{}\n",
+                "\n**{}**\n{}\n{} | {}\n",
                 piece(item, "/name"),
                 piece(item, "/tag"),
                 piece(item, "/state"),
@@ -738,12 +738,11 @@ impl Handler {
                     piece(item, "/now_record/result")
                 };
                 out.push_str(&format!(
-                    "对战：{}|{}\n",
+                    "本轮对战：{}（{}）\n",
                     piece(item, "/now_record/opponent_clan/tag"),
                     result
                 ));
             }
-            out.push('\n');
         }
 
         out

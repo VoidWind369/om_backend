@@ -1,34 +1,53 @@
 //! 回复内容与排版。
 //!
-//! 旧实现把成功横幅、群聊前置换行散落在各处，这里收敛成一处，
-//! 行为与老机器人保持一致（成功提示带横幅，错误提示原样发出）。
+//! 文本回复统一走 QQ 官方 markdown 消息（msg_type=2），按内容分三类排版：
+//! - 成功类：`## 成功` 标题 + 分割线 + 字段明细 + 落款；
+//! - 查询/列表类：内容自带头部（如 `## 部落信息`），原样发送；
+//! - 提示/错误类：块引用，在群里视觉上与正文区分。
+//!
+//! 发送层若被平台拒绝 markdown（无权限等），自动降级为纯文本，见 `qq::Api::send_markdown`。
 
 use serde_json::Value;
 
-const SUCCESS_PREFIX: &str = "**********成功**********\n";
-const SUCCESS_SUFFIX: &str = "********橘子科技********";
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextKind {
+    /// 操作成功：统一成功横幅
+    Ok,
+    /// 查询/列表：内容自带头部，原样发送
+    Markdown,
+    /// 提示/错误：块引用
+    Plain,
+}
 
 #[derive(Debug, Clone)]
 pub enum Reply {
-    Text { content: String, decorate: bool },
+    Text { kind: TextKind, content: String },
     /// 机器人本地生成的 PNG 字节，走 QQ 富媒体二进制直传
     Image(Vec<u8>),
 }
 
 impl Reply {
-    /// 成功类回复：带「成功」横幅
+    /// 成功类回复：带「成功」标题与分割线
     pub fn ok(content: impl Into<String>) -> Self {
         Self::Text {
+            kind: TextKind::Ok,
             content: content.into(),
-            decorate: true,
         }
     }
 
-    /// 普通回复：原样发出（错误提示、提示语）
+    /// 查询/列表类回复：内容自带头部，原样 markdown 发送
+    pub fn markdown(content: impl Into<String>) -> Self {
+        Self::Text {
+            kind: TextKind::Markdown,
+            content: content.into(),
+        }
+    }
+
+    /// 提示/错误类回复：渲染成块引用
     pub fn plain(content: impl Into<String>) -> Self {
         Self::Text {
+            kind: TextKind::Plain,
             content: content.into(),
-            decorate: false,
         }
     }
 
@@ -37,19 +56,24 @@ impl Reply {
         Self::Image(bytes)
     }
 
-    /// 渲染成最终发送的文本。群聊比单聊多一个前置换行，与旧实现一致。
+    /// 渲染成最终发送的 markdown 文本。群聊比单聊多一个前置换行，与旧实现一致。
     pub fn render(&self, is_group: bool) -> Option<String> {
-        match self {
-            Reply::Text { content, decorate } => {
-                let body = if *decorate {
-                    format!("{SUCCESS_PREFIX}{content}{SUCCESS_SUFFIX}")
-                } else {
-                    content.clone()
-                };
-                Some(if is_group { format!("\n{body}") } else { body })
-            }
-            Reply::Image(_) => None,
-        }
+        let body = match self {
+            Reply::Text { kind, content } => match kind {
+                TextKind::Ok => {
+                    let detail = content.trim();
+                    format!("## 成功\n***\n{detail}\n***\n橘子科技")
+                }
+                TextKind::Markdown => content.clone(),
+                TextKind::Plain => content
+                    .lines()
+                    .map(|line| format!("> {line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            },
+            Reply::Image(_) => return None,
+        };
+        Some(if is_group { format!("\n{body}") } else { body })
     }
 
     /// 取出图片字节供发送出口使用（文本回复返回 None）
@@ -62,8 +86,7 @@ impl Reply {
 }
 
 /// 在渲染完成的文本末尾追加测试标识（独立一行）。
-/// 正文排版一个字符都不动；`tag` 为 None 时原样返回，
-/// 保证关闭开关后输出与生存环境逐字一致。
+/// 正文排版一个字符都不动；`tag` 为 None 时原样返回。
 pub fn with_test_tag(rendered: String, tag: Option<&str>) -> String {
     match tag {
         Some(tag) if !tag.is_empty() => format!("{rendered}\n{tag}"),
@@ -77,7 +100,7 @@ mod tests {
 
     #[test]
     fn tag_off_keeps_rendered_text_verbatim() {
-        let rendered = Reply::ok("部落标签：#ABC\n名字：测试\n").render(true).unwrap();
+        let rendered = Reply::ok("部落标签：#ABC\n").render(true).unwrap();
         assert_eq!(with_test_tag(rendered.clone(), None), rendered);
         assert_eq!(with_test_tag(rendered.clone(), Some("")), rendered);
     }
@@ -89,15 +112,29 @@ mod tests {
         let tagged = with_test_tag(rendered.clone(), Some("【测试】"));
         assert!(tagged.starts_with(&rendered), "正文前缀被改动");
         assert_eq!(tagged, format!("{rendered}\n【测试】"));
-        assert!(tagged.starts_with("\n**********成功**********\n"));
-        assert!(tagged.contains("********橘子科技********\n【测试】"));
+        assert!(tagged.starts_with("\n## 成功\n***\n"));
+        assert!(tagged.contains("***\n橘子科技\n【测试】"));
     }
 
     #[test]
-    fn plain_reply_keeps_its_layout() {
+    fn ok_reply_uses_banner_layout() {
+        let rendered = Reply::ok("标签：#ABC\n名字：测试\n").render(false).unwrap();
+        assert_eq!(rendered, "## 成功\n***\n标签：#ABC\n名字：测试\n***\n橘子科技");
+    }
+
+    #[test]
+    fn plain_reply_becomes_block_quote() {
         let rendered = Reply::plain("系统繁忙，请稍后再试~").render(false).unwrap();
-        let tagged = with_test_tag(rendered.clone(), Some("【测试】"));
-        assert_eq!(tagged, "系统繁忙，请稍后再试~\n【测试】");
+        assert_eq!(rendered, "> 系统繁忙，请稍后再试~");
+
+        let multi = Reply::plain("用法：xxx\n说明：yyy").render(true).unwrap();
+        assert_eq!(multi, "\n> 用法：xxx\n> 说明：yyy");
+    }
+
+    #[test]
+    fn markdown_reply_passes_through() {
+        let rendered = Reply::markdown("## 部落信息\n**标签**：#ABC").render(false).unwrap();
+        assert_eq!(rendered, "## 部落信息\n**标签**：#ABC");
     }
 }
 

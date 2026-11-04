@@ -140,8 +140,11 @@ impl Api {
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
-    /// 发送纯文本（被动回复，必须在 5 分钟内、且同一 msg_id 最多 5 条）
-    pub async fn send_text(
+    /// 发送 markdown 消息（msg_type=2，被动回复，必须在 5 分钟内、且同一 msg_id 最多 5 条）。
+    ///
+    /// 平台约束：传了 markdown 后 `content`/`ark` 必须为空，所以 payload 不带 content 字段。
+    /// 若平台拒绝 markdown（无权限等），自动降级为纯文本重发一次，保证回复不丢。
+    pub async fn send_markdown(
         &self,
         chat: &Chat,
         msg_id: &str,
@@ -149,12 +152,21 @@ impl Api {
         content: &str,
     ) -> anyhow::Result<()> {
         let payload = json!({
-            "content": content,
-            "msg_type": 0,
+            "msg_type": 2,
+            "markdown": { "content": content },
             "msg_id": msg_id,
             "msg_seq": seq,
         });
-        self.post_json(&chat.message_path(), payload).await?;
+        if let Err(err) = self.post_json(&chat.message_path(), payload).await {
+            tracing::warn!(error = %err, "markdown 发送失败，降级为纯文本重发");
+            let fallback = json!({
+                "content": content,
+                "msg_type": 0,
+                "msg_id": msg_id,
+                "msg_seq": seq,
+            });
+            self.post_json(&chat.message_path(), fallback).await?;
+        }
         Ok(())
     }
 
