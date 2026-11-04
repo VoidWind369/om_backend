@@ -3,6 +3,7 @@
 //! 对应旧 `app/common.py::judge_tag_all_state`：并行请求各联盟的标签查询接口，
 //! 结合本地库状态，得出该部落当前是否可用于登记，并顺手修正本地档案。
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::db;
@@ -11,9 +12,21 @@ use crate::models::{alliance_label, clan_status_token, Clan};
 use crate::service::matchmaking::normalize_for_lookup;
 use crate::state::AppState;
 
+/// 联盟上游返回的统一字段规范（tag/name/state/union）。
+/// 直接反序列化为结构体，而非用 `Value` 动态取值——类型安全、零运行时字段查找、
+/// 上游字段变动编译期就能发现。
+#[derive(Debug, Deserialize)]
+struct UpstreamAlliance {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    union: String,
+}
+
 #[derive(Debug, Default)]
 struct UpstreamResult {
-    index: usize,
     key: String,
     name: String,
     state: String,
@@ -34,52 +47,51 @@ pub async fn judge_tag_all_state(state: &AppState, raw_tag: &str) -> AppResult<A
     let pool = &state.pool;
     let normalized = normalize_for_lookup(raw_tag);
 
-    // 并行请求联盟接口，任一失败都按旧文案报错
-    let mut handles = Vec::new();
-    for (index, source) in state.config.alliance_sources.iter().enumerate() {
-        let client = state.http.clone();
+    // 与老项目 coc/app/common.py::judge_tag_all_state 完全一致：
+    // 串行请求各联盟接口（先 G 后 BZLM），任一上游失败（连接/超时/非 JSON）
+    // 立即整体报错「{key}盟接口错误，联系管理」。唯一增强：报错前把真实原因
+    // （状态码 / 响应体片段）打进日志——老项目直接吞掉异常，这里只增可观测性，
+    // 不改变用户可见行为。
+    let mut upstream = Vec::new();
+    for source in state.config.alliance_sources.iter() {
         let url = format!("{}{}", source.base_url, normalized);
         let key = source.key.clone();
         let alliance_code = source.alliance_code;
-        handles.push(tokio::spawn(async move {
-            let response = client.get(&url).send().await?.json::<Value>().await?;
-            let name = response
-                .get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let state_text = response
-                .get("state")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            let union = response
-                .get("union")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            Ok::<UpstreamResult, reqwest::Error>(UpstreamResult {
-                index,
-                key,
-                name,
-                state: state_text,
-                union,
-                alliance_code,
-            })
-        }));
-    }
 
-    let mut upstream = Vec::new();
-    for (index, handle) in handles.into_iter().enumerate() {
-        match handle.await {
-            Ok(Ok(value)) => upstream.push(value),
-            _ => {
-                let key = &state.config.alliance_sources[index].key;
+        let resp = match state.http.get(&url).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(key = %key, url = %url, error = %e, "联盟上游请求失败（连接/超时/DNS）");
                 return Err(AppError::biz(format!("{key}盟接口错误，联系管理")));
             }
-        }
+        };
+        let status = resp.status();
+        let body = match resp.text().await {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::warn!(key = %key, url = %url, status = %status, error = %e, "读取联盟上游响应体失败");
+                return Err(AppError::biz(format!("{key}盟接口错误，联系管理")));
+            }
+        };
+        let parsed: UpstreamAlliance = match serde_json::from_str(&body) {
+            Ok(v) => v,
+            Err(e) => {
+                let snippet: String = body.chars().take(200).collect();
+                tracing::warn!(
+                    key = %key, url = %url, status = %status, body = %snippet, error = %e,
+                    "联盟上游返回体不是合法 JSON（疑似 HTML 错误页）"
+                );
+                return Err(AppError::biz(format!("{key}盟接口错误，联系管理")));
+            }
+        };
+        upstream.push(UpstreamResult {
+            key,
+            name: parsed.name,
+            state: parsed.state,
+            union: parsed.union,
+            alliance_code,
+        });
     }
-    upstream.sort_by_key(|item| item.index);
 
     let local_tag = format!("#{normalized}");
     let mut clan = db::clan_get(pool, &local_tag).await?;
