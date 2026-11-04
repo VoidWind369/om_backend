@@ -10,7 +10,8 @@
 //! - 机器人拿到 token 后调用其余业务接口，权限校验与 Web 端完全一致。
 //!
 //! 身份模型：QQ 开放平台给的 openid（群内 member_openid / 单聊 user_openid）
-//! 直接作为账号身份。首次见到某个 QQ 号时后端自动建账号并写入 `qq_bindings`，
+//! 直接作为账号身份。是否「首次见到就自动建账号」由配置 `AUTO_CREATE_ACCOUNT`
+//! 控制（默认关闭）：关闭时未注册的 QQ 会收到注册提示、需由管理员先建号；
 //! 因此不再需要微信小程序、也不需要「验证码绑定」这一层——QQ 号本身就是身份。
 
 use axum::extract::State;
@@ -28,8 +29,9 @@ use crate::state::SharedState;
 /// GET /bot/session?qq=
 ///
 /// 机器人每次收到指令时调用，换取该 QQ 用户对应的身份与短期 token。
-/// QQ 号即身份：若 `qq_bindings` 已有记录则复用其账号；否则以该 QQ openid
-/// 新建账号并写入绑定关系（首次使用会返回 `created=true`，供机器人提示）。
+/// QQ 号即身份：若 `qq_bindings` 已有记录则复用其账号；否则是否自动建号由
+/// `AUTO_CREATE_ACCOUNT` 决定——开启时以该 QQ openid 新建账号并写入绑定关系
+/// （返回 `created=true`），关闭时直接返回注册提示、不建号。
 pub async fn session(
     State(state): State<SharedState>,
     _bot: BotAuth,
@@ -40,9 +42,15 @@ pub async fn session(
     let (account_id, created) = match db::qq_get(&state.pool, &qq).await? {
         Some((_, account_id)) => (account_id, false),
         None => {
-            let account = db::account_create(&state.pool, &qq).await?;
-            db::qq_bind(&state.pool, &qq, account.id).await?;
-            (account.id, true)
+            if state.config.auto_create_account {
+                let account = db::account_create(&state.pool, &qq).await?;
+                db::qq_bind(&state.pool, &qq, account.id).await?;
+                (account.id, true)
+            } else {
+                return Err(AppError::biz(
+                    "这个 QQ 还没有账号，请先联系管理员创建后再使用~",
+                ));
+            }
         }
     };
 

@@ -61,7 +61,8 @@ impl Handler {
             _ => {}
         }
 
-        // 其余指令都需要身份；QQ 号即身份，首次出现会自动建号，因此总能拿到 token
+        // 其余指令都需要身份；QQ 号即身份，但需先在 qq_bindings 中存在
+        // （未注册会收到提示），因此先取登录态
         let session = match self.backend.session(&message.qq).await {
             Ok(session) => session,
             Err(err) => return self.fail(err),

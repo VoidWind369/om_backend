@@ -115,7 +115,7 @@ bash scripts/smoke.sh      # 需 psql 在 PATH 中，服务已启动
 
 旧机器人（`E:\PycharmProjects\qqbot\qqbot.py`，Python + `qq-botpy`）已迁移到同一工作空间的 `bot/` crate，并改成**只走 HTTP**：
 
-- 不再直连 MySQL 查 `app_qq`，改为调 `GET /bot/session?qq=` 由后端把 QQ openid 翻译成身份（首次自动建号）；
+- 不再直连 MySQL 查 `app_qq`，改为调 `GET /bot/session?qq=` 由后端把 QQ openid 翻译成身份（是否首次自动建号由 `AUTO_CREATE_ACCOUNT` 控制，默认关闭）；
 - 不再直连 Redis 存考试状态（该模块数据本就没迁移，指令会明确回「暂不可用」）；
 - 不再自己用写死的密钥签 JWT，改为后端签发短期 token，权限判定与 Web 端完全一致。
 

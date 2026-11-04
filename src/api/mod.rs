@@ -154,7 +154,8 @@ fn api_routes() -> Router<SharedState> {
     );
 
     // ---------------- QQ 机器人（服务凭证鉴权，非用户 token） ----------------
-    // 机器人首次见到某个 QQ 号时，后端自动以该 QQ openid 建账号并绑定，
+    // QQ 号本身就是身份；是否「首次发问自动建号」由 AUTO_CREATE_ACCOUNT 控制
+    // （默认关闭），关闭时未注册 QQ 会收到提示、需由管理员先建号。
     // 因此不再需要单独的「绑定」接口——QQ 号本身就是身份。
     let router = both(router, "/bot/session", axum::routing::get(bot::session));
     let router = both(router, "/bot/clan", axum::routing::get(bot::clan));

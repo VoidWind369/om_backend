@@ -21,7 +21,7 @@ QQ 用户
   │  群 @ / 单聊
   ▼
 om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
-                                          │  后端查 qq_bindings；无则自动建号并写入
+                                          │  后端查 qq_bindings；无则按 AUTO_CREATE_ACCOUNT 决定自动建号或返回提示
                                           ▼
                                     { created, account_id, token }
   │
@@ -36,7 +36,7 @@ om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
 
 ### 身份模型：QQ 即身份，无需绑定
 
-系统没有微信小程序这条渠道。QQ 开放平台给出的 openid 直接作为账号身份：机器人首次见到某个 QQ 号时，后端以该 openid 新建账号并写入 `qq_bindings`，之后每次都复用。**不再有「绑定 / 解绑」动作，也不需要验证码。**
+系统没有微信小程序这条渠道。QQ 开放平台给出的 openid 直接作为账号身份。是否「首次见到就自动建账号」由 `AUTO_CREATE_ACCOUNT` 控制（**默认关闭**）：关闭时未注册的 QQ 会收到注册提示、需由管理员先建号；开启时后端以该 openid 新建账号并写入 `qq_bindings`，之后每次都复用。**不再有「绑定 / 解绑」动作，也不需要验证码。**
 
 ## 三、模块职责
 

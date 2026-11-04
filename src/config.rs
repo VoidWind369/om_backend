@@ -32,6 +32,9 @@ pub struct Config {
     /// QQ 机器人服务凭证。机器人用请求头 `x-bot-key` 出示它来换取用户身份；
     /// 留空表示不开放 `/bot/*` 接口。
     pub bot_api_key: Option<String>,
+    /// 是否「首次发问自动建号」：关闭（默认）时，未在 `qq_bindings` 中存在的 QQ
+    /// 会在 `/bot/session` 收到注册提示，而不会自动建账号；开启时恢复旧行为。
+    pub auto_create_account: bool,
 }
 
 fn var_or(key: &str, default: &str) -> String {
@@ -88,6 +91,10 @@ impl Config {
                 .ok()
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty()),
+            auto_create_account: matches!(
+                var_or("AUTO_CREATE_ACCOUNT", "0").to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            ),
         })
     }
 }

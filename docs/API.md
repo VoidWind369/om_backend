@@ -116,7 +116,7 @@
 
 ### 身份模型：QQ 即身份
 
-系统**没有独立的微信小程序登录**。玩家通过 QQ 机器人与系统交互，QQ 开放平台给出的 openid（群聊 `member_openid` / 单聊 `user_openid`）直接作为账号身份：机器人首次见到某个 QQ 号时，后端以该 openid 新建账号并写入 `qq_bindings`，之后每次都复用同一账号。因此**不需要「绑定」动作，也不需要验证码**——QQ 号本身就是身份。
+系统**没有独立的微信小程序登录**。玩家通过 QQ 机器人与系统交互，QQ 开放平台给出的 openid（群聊 `member_openid` / 单聊 `user_openid`）直接作为账号身份。是否「首次见到就自动建账号」由 `AUTO_CREATE_ACCOUNT` 控制（**默认关闭**）：关闭时未注册的 QQ 会收到注册提示、需由管理员先建号；开启时后端以该 openid 新建账号并写入 `qq_bindings`，之后每次都复用同一账号。复用同一账号时**不需要「绑定」动作，也不需要验证码**——QQ 号本身就是身份。
 
 > 注意：同一真人用户在不同群里的 `member_openid` 不同，单聊又是 `user_openid`，QQ 开放平台本身如此。若需要「换身份」或「跨群同一身份」，后续可在 `qq_bindings` 上做人工映射，当前版本不提供自助绑定/解绑指令。
 
@@ -148,14 +148,14 @@ QQ 机器人不直连数据库，也不持有 `JWT_SECRET`。这一组接口用*
 
 | 方法 | 路径 | 鉴权 | 参数 | 说明 |
 | --- | --- | --- | --- | --- |
-| GET | `/bot/session` | 服务凭证 | `qq` | QQ openid → 账号身份 + 短期用户 token（首次自动建号） |
+| GET | `/bot/session` | 服务凭证 | `qq` | QQ openid → 账号身份 + 短期用户 token；未注册账号按 `AUTO_CREATE_ACCOUNT` 决定自动建号或返回提示 |
 | GET | `/bot/clan` | 服务凭证 | `tag` | 公开查部落，返回结构与 `/user/` 一致 |
 
 - `qq` 实际是 QQ 侧 openid：群聊为 `member_openid`，单聊为 `user_openid`，二者不同。
 - `BOT_API_KEY` 留空时这两个接口一律 401「机器人接口未启用」。
 - 凭证比较为定长常量时间比较，避免按字节短路泄露前缀。
 
-`GET /bot/session` 返回（首次出现时 `created=true`）：
+`GET /bot/session` 返回（自动建号时 `created=true`，否则为 `false`）：
 
 ```json
 { "code": true, "msg": "Ok", "data": { "created": false, "account_id": 1055, "openid": "ochvo5…", "nickname": "折戟沉沙", "token": "eyJ0eXAi…" } }
