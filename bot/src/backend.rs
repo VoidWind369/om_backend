@@ -140,4 +140,15 @@ impl Backend {
         self.call(Method::GET, "bot/clan", None, &[("tag", tag.to_string())])
             .await
     }
+
+    /// 对战日记数据（服务凭证只读，与 `/record` 同源）。机器人用它本地渲染图片。
+    pub async fn record(&self, tag: &str, r#type: &str) -> BackendResult<Value> {
+        self.call(
+            Method::GET,
+            "bot/record",
+            None,
+            &[("tag", tag.to_string()), ("type", r#type.to_string())],
+        )
+        .await
+    }
 }

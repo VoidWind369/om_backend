@@ -3,7 +3,7 @@
 pub mod api;
 pub mod gateway;
 
-pub use api::{Api, ImageSource};
+pub use api::Api;
 pub use gateway::Event;
 
 /// 会话类型。群聊与单聊的接口路径不同，其它逻辑一致。

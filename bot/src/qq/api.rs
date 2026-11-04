@@ -1,9 +1,8 @@
 //! QQ 开放平台 OpenAPI v2 客户端。
 //!
-//! 只实现机器人真正用到的部分：取 access_token、取网关地址、发文本、发图片。
-//! 会话（网关）相关逻辑在 `super::gateway`。
+//! 只实现机器人真正用到的部分：取 access_token、取网关地址、发文本、
+//! 用二进制直传发本地生成的 PNG。会话（网关）相关逻辑在 `super::gateway`。
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,24 +14,6 @@ use super::Chat;
 
 const API_BASE: &str = "https://api.sgroup.qq.com";
 const TOKEN_URL: &str = "https://bots.qq.com/app/getAppAccessToken";
-
-/// 图片既可以是公网 URL（平台自己去拉），也可以是本地文件（base64 上传）。
-/// 后者让部署不再依赖一台公网图床。
-#[derive(Debug, Clone)]
-pub enum ImageSource {
-    Url(String),
-    Path(PathBuf),
-}
-
-impl ImageSource {
-    pub fn parse(spec: &str) -> Self {
-        if spec.starts_with("http://") || spec.starts_with("https://") {
-            Self::Url(spec.to_string())
-        } else {
-            Self::Path(PathBuf::from(spec))
-        }
-    }
-}
 
 struct CachedToken {
     value: String,
@@ -177,28 +158,19 @@ impl Api {
         Ok(())
     }
 
-    /// 发送图片：先上传拿 file_info，再以富媒体消息发出
+    /// 发送机器人本地生成的 PNG：先按二进制直传上传拿 file_info，
+    /// 再以富媒体消息（msg_type=7）发出。不需要公网图床，也不落盘。
     pub async fn send_image(
         &self,
         chat: &Chat,
         msg_id: &str,
         seq: i64,
-        image: &ImageSource,
+        png: &[u8],
         // 测试标识，作为富媒体消息的可选文本；None 时 payload 与原来完全一致
         content: Option<&str>,
     ) -> anyhow::Result<()> {
         let mut payload = json!({ "file_type": 1, "srv_send_msg": false });
-        match image {
-            ImageSource::Url(url) => {
-                payload["url"] = json!(url);
-            }
-            ImageSource::Path(path) => {
-                let bytes = tokio::fs::read(path)
-                    .await
-                    .map_err(|err| anyhow::anyhow!("读取图片 {} 失败: {err}", path.display()))?;
-                payload["file_data"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
-            }
-        }
+        binary_upload(&mut payload, "image.png", png)?;
 
         let uploaded = self.post_json(&chat.file_path(), payload).await?;
         let file_info = uploaded
@@ -218,4 +190,16 @@ impl Api {
         self.post_json(&chat.message_path(), message).await?;
         Ok(())
     }
+}
+
+/// QQ 富媒体「二进制直传」：`file_data` 是原始字节的 base64，
+/// `file_name` 是二进制上传必填字段；官方限制二进制直传不超过 5MB。
+fn binary_upload(payload: &mut Value, file_name: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    const MAX: usize = 5 * 1024 * 1024;
+    if bytes.len() > MAX {
+        anyhow::bail!("图片 {} 字节超过二进制直传 5MB 上限", bytes.len());
+    }
+    payload["file_name"] = json!(file_name);
+    payload["file_data"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+    Ok(())
 }

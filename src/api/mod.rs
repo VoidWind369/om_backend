@@ -159,6 +159,7 @@ fn api_routes() -> Router<SharedState> {
     // 因此不再需要单独的「绑定」接口——QQ 号本身就是身份。
     let router = both(router, "/bot/session", axum::routing::get(bot::session));
     let router = both(router, "/bot/clan", axum::routing::get(bot::clan));
+    let router = both(router, "/bot/record", axum::routing::get(bot::record));
 
     router
 }

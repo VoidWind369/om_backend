@@ -7,6 +7,7 @@ mod backend;
 mod command;
 mod config;
 mod handlers;
+mod image;
 mod qq;
 mod reply;
 
@@ -111,8 +112,8 @@ async fn send_replies(
     for reply in replies {
         seq += 1;
 
-        if let Some(source) = reply.image_source() {
-            api.send_image(&message.chat, &message.msg_id, seq, &source, test_tag)
+        if let Some(bytes) = reply.image_bytes() {
+            api.send_image(&message.chat, &message.msg_id, seq, &bytes, test_tag)
                 .await?;
             continue;
         }

@@ -6,8 +6,12 @@ description = "橘子科技 QQ 机器人（Rust 版，对接 om_backend）"
 default-run = "om_qqbot"
 
 [dependencies]
+ab_glyph = { version = "0.2", features = ["variable-fonts"] }
 anyhow = "1"
 base64 = "0.22"
+image = { version = "0.25", features = ["png"] }
+imageproc = "0.25"
+tiny-skia = "0.11"
 dotenvy = "0.15"
 futures-util = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

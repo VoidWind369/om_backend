@@ -53,8 +53,8 @@ impl Handler {
                     Err(err) => self.fail(err),
                 };
             }
-            // 日记只是拼一个图片地址，不需要登录态
-            Command::Diary { tag, page } => return self.diary(tag, page.as_deref()),
+            // 日记由机器人本地渲染，数据走只读通道，不需要登录态
+            Command::Diary { tag, page } => return self.diary(tag, page.as_deref()).await,
             Command::ExamUnavailable => {
                 return vec![Reply::plain("考试功能未随数据迁移，暂不可用~")];
             }
@@ -81,22 +81,31 @@ impl Handler {
         self.execute(&command, &token, &message.qq).await
     }
 
+    /// 指令图片：机器人本地生成 PNG，二进制直传；生成失败才回退文字菜单
     fn menu(&self) -> Vec<Reply> {
-        match &self.config.menu_image {
-            Some(spec) => vec![Reply::image(spec.clone())],
-            None => vec![Reply::plain(command::menu_text())],
+        match crate::image::menu::menu_image(command::HELP) {
+            Ok(bytes) => vec![Reply::image(bytes)],
+            Err(err) => {
+                tracing::error!(error = %err, "生成指令图片失败，回退文字菜单");
+                vec![Reply::plain(command::menu_text())]
+            }
         }
     }
 
-    /// 对战日记图片：后端不渲染图片，这里把地址模板拼出来（未配置就明说）
-    fn diary(&self, tag: &str, page: Option<&str>) -> Vec<Reply> {
-        let Some(template) = &self.config.diary_image else {
-            return vec![Reply::plain("日记图片服务未配置，请联系管理员~")];
+    /// 对战日记：后端只给数据，机器人本地渲染 PNG 后二进制直传
+    async fn diary(&self, tag: &str, page: Option<&str>) -> Vec<Reply> {
+        let data = match self.backend.record(tag, page.unwrap_or("0")).await {
+            Ok(data) => data,
+            Err(err) => return self.fail(err),
         };
-        let url = template
-            .replace("{tag}", tag.trim_start_matches('#'))
-            .replace("{page}", page.unwrap_or("0"));
-        vec![Reply::image(url)]
+        let records = data.as_array().cloned().unwrap_or_default();
+        match crate::image::record::record_image(&records, crate::image::record::DEFAULT_SIZE) {
+            Ok(bytes) => vec![Reply::image(bytes)],
+            Err(err) => {
+                tracing::error!(error = %err, "生成对战日记图片失败");
+                vec![Reply::plain("日记图片生成失败，请稍后再试~")]
+            }
+        }
     }
 
     fn fail(&self, err: BackendError) -> Vec<Reply> {

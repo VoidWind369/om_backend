@@ -35,7 +35,20 @@ pub async fn list_records(
     _auth: AuthUser,
     params: Params,
 ) -> AppResult<Json<Value>> {
+    Ok(ok_ok(Value::Array(
+        list_record_views(&state, &params).await?,
+    )))
+}
+
+/// 记录筛选 + 视图渲染：`/record` 与机器人专用的 `/bot/record` 共用同一份逻辑，
+/// 两条通道的数据口径永远一致。
+pub(crate) async fn list_record_views(
+    state: &SharedState,
+    params: &Params,
+) -> AppResult<Vec<Value>> {
     let tag = format_tag(&params.require_string("tag", "缺少标签")?);
+    // 库里 clan_tag 统一带 # 前缀；调用方带不带 # 都兼容（机器人传的是用户原始输入）
+    let tag = format!("#{}", tag.trim_start_matches('#'));
 
     let raw_type = params.string("type").unwrap_or_default();
     let effective = if raw_type.is_empty() {
@@ -52,7 +65,7 @@ pub async fn list_records(
         db::record_list_for_clan(&state.pool, &tag, false, true).await?
     };
 
-    Ok(ok_ok(Value::Array(record_views(&state, &records).await?)))
+    record_views(state, &records).await
 }
 
 /// POST /record/delete/ 删除当前轮登记并回滚积分

@@ -83,3 +83,16 @@ pub async fn clan(
     let clan = check.clan.ok_or_else(|| AppError::biz("数据不存在"))?;
     Ok(ok_ok(crate::api::clans::clan_payload(&state, &clan).await?))
 }
+
+/// GET /bot/record?tag=&type=
+///
+/// 机器人本地渲染「对战日记」图片用的只读数据通道。与 `/record` 完全相同的
+/// 筛选口径，但用服务凭证放行——查日记不需要用户先登录，与旧行为一致。
+pub async fn record(
+    State(state): State<SharedState>,
+    _bot: BotAuth,
+    params: Params,
+) -> AppResult<Json<Value>> {
+    let views = crate::api::records::list_record_views(&state, &params).await?;
+    Ok(ok_ok(Value::Array(views)))
+}

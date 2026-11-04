@@ -5,15 +5,14 @@
 
 use serde_json::Value;
 
-use crate::qq::ImageSource;
-
 const SUCCESS_PREFIX: &str = "**********成功**********\n";
 const SUCCESS_SUFFIX: &str = "********橘子科技********";
 
 #[derive(Debug, Clone)]
 pub enum Reply {
     Text { content: String, decorate: bool },
-    Image(String),
+    /// 机器人本地生成的 PNG 字节，走 QQ 富媒体二进制直传
+    Image(Vec<u8>),
 }
 
 impl Reply {
@@ -33,9 +32,9 @@ impl Reply {
         }
     }
 
-    /// 图片：URL 或本地路径
-    pub fn image(source: impl Into<String>) -> Self {
-        Self::Image(source.into())
+    /// 图片：本地生成的 PNG 字节
+    pub fn image(bytes: Vec<u8>) -> Self {
+        Self::Image(bytes)
     }
 
     /// 渲染成最终发送的文本。群聊比单聊多一个前置换行，与旧实现一致。
@@ -53,9 +52,10 @@ impl Reply {
         }
     }
 
-    pub fn image_source(&self) -> Option<ImageSource> {
+    /// 取出图片字节供发送出口使用（文本回复返回 None）
+    pub fn image_bytes(&self) -> Option<Vec<u8>> {
         match self {
-            Reply::Image(spec) => Some(ImageSource::parse(spec)),
+            Reply::Image(bytes) => Some(bytes.clone()),
             _ => None,
         }
     }

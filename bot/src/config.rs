@@ -22,10 +22,6 @@ pub struct Config {
     pub backend_timeout_secs: u64,
     /// 只服务这些 QQ（openid）。留空表示不限制，用于灰度/本地自测
     pub allowed_qq: Vec<String>,
-    /// 「指令」回复的图片：URL 或本地路径。留空则回文字菜单
-    pub menu_image: Option<String>,
-    /// 「查询日记」图片服务地址模板，支持 {tag} 与 {page} 占位。留空表示未部署
-    pub diary_image: Option<String>,
     /// 测试标识：追加到每条回复末尾（独立一行），用于与生存环境的返回区分。
     /// 未配置时默认「【测试】」；显式置空（BOT_TEST_TAG=）则关闭，
     /// 关闭后输出与生存环境逐字一致。
@@ -77,8 +73,6 @@ impl Config {
             bot_key,
             backend_timeout_secs: var_or("BOT_HTTP_TIMEOUT_SECS", "30").parse().unwrap_or(30),
             allowed_qq,
-            menu_image: optional("BOT_MENU_IMAGE"),
-            diary_image: optional("BOT_DIARY_IMAGE"),
             // 未配置 = 默认开启测试标识；显式写成空值 = 关闭（与生存环境逐字一致）
             test_tag: match env::var("BOT_TEST_TAG") {
                 Ok(raw) => {
