@@ -109,25 +109,20 @@
 
 | 方法 | 路径 | 鉴权 | 参数 | 说明 |
 | --- | --- | --- | --- | --- |
-| GET | `/app/token/` | 否 | `code` | 微信 jscode2session 登录，返回 token |
 | GET\|POST | `/dev/token/` | 否 | `openid` | **测试阶段身份直登**（`DEV_LOGIN=1`），见下 |
 | GET | `/openid/` | 是 | - | 当前身份与其部落（含 `admin_power`、`is_lock`） |
 | POST | `/openid/delete/` | 是 | `list`（JSON 数组字符串） | 过滤出未绑定正常部落的 openid |
-| GET | `/app/band/qqbot/` | 是 | - | 生成 6 位绑定验证码（5 分钟） |
-| PUT | `/app/band/qqbot/` | 是 | `qq`、`openid`、`code`；或 `qq` + `type=delete` | 绑定/解绑 QQ |
 | GET | `/qq/one/` | 否 | `qq` | QQ 机器人反查绑定与当前轮登记 |
 
-`GET /app/token/` 返回：
+### 身份模型：QQ 即身份
 
-```json
-{ "code": true, "msg": "修改成功~", "data": { "token": "...", "openid": 1051, "admin_power": [1,2], "is_lock": true } }
-```
+系统**没有独立的微信小程序登录**。玩家通过 QQ 机器人与系统交互，QQ 开放平台给出的 openid（群聊 `member_openid` / 单聊 `user_openid`）直接作为账号身份：机器人首次见到某个 QQ 号时，后端以该 openid 新建账号并写入 `qq_bindings`，之后每次都复用同一账号。因此**不需要「绑定」动作，也不需要验证码**——QQ 号本身就是身份。
 
-`openid` 字段是账号 ID（沿用旧协议命名）。
+> 注意：同一真人用户在不同群里的 `member_openid` 不同，单聊又是 `user_openid`，QQ 开放平台本身如此。若需要「换身份」或「跨群同一身份」，后续可在 `qq_bindings` 上做人工映射，当前版本不提供自助绑定/解绑指令。
 
 ### 测试阶段身份直登 `GET|POST /dev/token/`
 
-浏览器里没有微信 code，走不了 `/app/token/`；微信网页授权又需要认证服务号与备案域名，短期上不了线。因此测试阶段开一条直登通道：填身份号就换 token。
+浏览器管理端在身份体系接入前，开一条直登通道：填身份号就换 token。
 
 条件只有一个：`.env` 里 `DEV_LOGIN=1`。**不限定来源地址**——手机、其他电脑都能用。关闭则一律 403「服务端未开启身份直登（DEV_LOGIN=0）」。
 
@@ -153,23 +148,18 @@ QQ 机器人不直连数据库，也不持有 `JWT_SECRET`。这一组接口用*
 
 | 方法 | 路径 | 鉴权 | 参数 | 说明 |
 | --- | --- | --- | --- | --- |
-| GET | `/bot/session` | 服务凭证 | `qq` | QQ openid → 绑定身份 + 短期用户 token |
-| PUT | `/bot/band` | 服务凭证 | `qq`、`openid`、`code` | QQ 侧绑定小程序（仍校验验证码） |
+| GET | `/bot/session` | 服务凭证 | `qq` | QQ openid → 账号身份 + 短期用户 token（首次自动建号） |
 | GET | `/bot/clan` | 服务凭证 | `tag` | 公开查部落，返回结构与 `/user/` 一致 |
 
 - `qq` 实际是 QQ 侧 openid：群聊为 `member_openid`，单聊为 `user_openid`，二者不同。
-- `BOT_API_KEY` 留空时这三个接口一律 401「机器人接口未启用」。
+- `BOT_API_KEY` 留空时这两个接口一律 401「机器人接口未启用」。
 - 凭证比较为定长常量时间比较，避免按字节短路泄露前缀。
 
-`GET /bot/session` 返回：
+`GET /bot/session` 返回（首次出现时 `created=true`）：
 
 ```json
-{ "code": true, "msg": "Ok", "data": { "bound": true, "account_id": 1055, "openid": "ochvo5…", "nickname": "折戟沉沙", "token": "eyJ0eXAi…" } }
+{ "code": true, "msg": "Ok", "data": { "created": false, "account_id": 1055, "openid": "ochvo5…", "nickname": "折戟沉沙", "token": "eyJ0eXAi…" } }
 ```
-
-未绑定时 `bound=false`，其余字段为 `null`。
-
-`PUT /bot/band` 与 `PUT /app/band/qqbot/` 的差别只有鉴权方式：后者要求调用方就是待绑定的微信用户，机器人拿不到该 token，因此改由服务凭证放行；验证码校验逻辑不变。
 
 ## 登记（核心）
 

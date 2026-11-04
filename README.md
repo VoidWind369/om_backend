@@ -3,7 +3,7 @@
 部落冲突国服联盟「登记」服务的 Rust 重构版。原项目为 Django（`E:\PycharmProjects\coc`），本仓库在保持旧前端协议完全可用的前提下，重写为异步 Rust 服务，并把数据库从 MySQL 迁移到 PostgreSQL。
 
 - **业务核心**：登记（对战匹配）、积分、轮次、联盟状态判定、联络员/管理员、逆转券、QQ 机器人对接。
-- **前端无关**：所有接口以 JWT + JSON 交互，旧小程序、QQ 机器人、未来的 Web 后台共用同一套 API；同时提供 `/api/v1` 前缀别名。
+- **前端无关**：所有接口以 JWT + JSON 交互，QQ 机器人、Web 后台共用同一套 API；同时提供 `/api/v1` 前缀别名。
 - **暂不迁移**：考试模块（`examine` 系列表与接口）；首页第三方页面抓取（`/`）。
 
 ## 技术栈
@@ -15,7 +15,7 @@
 | 数据库 | PostgreSQL 18 + sqlx 0.8（运行时查询 + 内嵌迁移） |
 | 缓存 | 进程内 moka；配置 `REDIS_URL` 切 Redis（验证码跨实例共享） |
 | 鉴权 | jsonwebtoken（HS256，兼容旧 token） |
-| 外部依赖 | reqwest（联盟接口、微信 jscode2session） |
+| 外部依赖 | reqwest（联盟标签查询接口） |
 
 ## 目录结构
 
@@ -100,11 +100,9 @@ bash scripts/smoke.sh      # 需 psql 在 PATH 中，服务已启动
 | `DB_MAX_CONNECTIONS` | `20` | 连接池上限 |
 | `JWT_SECRET` | `md5("leinuococ")` 的十六进制 | **与旧环境保持一致**，否则旧 token 全部失效 |
 | `SUPER_OPENID` | `hscoc` | 旧代码写死的特殊身份 |
-| `WECHAT_APPID` / `WECHAT_SECRET` | 旧值 | 小程序登录 |
 | `ALLIANCE_G_URL` / `ALLIANCE_G_CODE` | 旧地址 / `6` | G 盟标签查询 |
 | `ALLIANCE_BZLM_URL` / `ALLIANCE_BZLM_CODE` | 旧地址 / `4` | 黑白不战标签查询 |
 | `ALLIANCE_TIMEOUT_MS` | `3000` | 联盟接口超时 |
-| `BIND_CODE_TTL_SECS` | `300` | QQ 绑定验证码有效期 |
 | `REDIS_URL` | 空 | 配置后启用 Redis 缓存 |
 | `CORS_ALLOW_ORIGIN` | `*` | 跨域来源 |
 | `WEB_DIR` | `web` | 静态前端目录；不存在时只提供 API |
@@ -117,9 +115,9 @@ bash scripts/smoke.sh      # 需 psql 在 PATH 中，服务已启动
 
 旧机器人（`E:\PycharmProjects\qqbot\qqbot.py`，Python + `qq-botpy`）已迁移到同一工作空间的 `bot/` crate，并改成**只走 HTTP**：
 
-- 不再直连 MySQL 查 `app_qq`，改为调 `GET /bot/session?qq=` 由后端把 QQ openid 翻译成身份；
+- 不再直连 MySQL 查 `app_qq`，改为调 `GET /bot/session?qq=` 由后端把 QQ openid 翻译成身份（首次自动建号）；
 - 不再直连 Redis 存考试状态（该模块数据本就没迁移，指令会明确回「暂不可用」）；
-- 不再自己用写死的密钥签 JWT，改为后端签发短期 token，权限判定与小程序完全一致。
+- 不再自己用写死的密钥签 JWT，改为后端签发短期 token，权限判定与 Web 端完全一致。
 
 > 机器人进程里既没有数据库口令，也没有 `JWT_SECRET`。即使机器人机器被攻破，攻击面也只是「能调机器人接口」，而不是「能伪造任意用户身份」。
 
@@ -214,7 +212,7 @@ http://192.168.31.86:8005/
 | 旧表 | 新表 | 说明 |
 | --- | --- | --- |
 | `app_user` | `clans` | 部落档案（主键仍是标签） |
-| `app_openid` | `accounts` | 微信登录身份 |
+| `app_openid` | `accounts` | 账号身份（`openid` 字段为通用身份标识，现由 QQ 承载） |
 | `app_openid_user` | `clan_contacts` | 身份 ↔ 部落 联络员关系 |
 | `app_record` | `battle_records` | 对战登记，双方各一条镜像记录 |
 | `app_time` | `rounds` | 轮次 |

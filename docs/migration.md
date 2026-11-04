@@ -81,7 +81,7 @@ bash scripts/smoke.sh
 
 1. 反向代理上游从 `127.0.0.1:8005`（旧 gunicorn）切到新服务（同端口启动时可直接替换进程）。
 2. `JWT_SECRET` 必须保持默认（`md5("leinuococ")`）或与旧环境一致，否则已登录用户会 401。
-3. 观察日志与关键接口：`/app/token/`、`/record/`、`/record/now/time/`。
+3. 观察日志与关键接口：`/bot/session`、`/record/`、`/record/now/time/`。
 4. 旧服务保持可启动状态至少一个轮次周期，便于回滚。
 
 ## 五、回滚

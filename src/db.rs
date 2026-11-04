@@ -880,14 +880,6 @@ pub async fn qq_bind(pool: &PgPool, qq: &str, account_id: i64) -> AppResult<()> 
     Ok(())
 }
 
-pub async fn qq_unbind(pool: &PgPool, qq: &str) -> AppResult<()> {
-    sqlx::query("DELETE FROM qq_bindings WHERE qq = $1")
-        .bind(qq)
-        .execute(pool)
-        .await?;
-    Ok(())
-}
-
 pub async fn round_view_log(pool: &PgPool, account_id: i64) -> AppResult<()> {
     sqlx::query("INSERT INTO round_views (account_id, created_at) VALUES ($1, $2)")
         .bind(account_id)

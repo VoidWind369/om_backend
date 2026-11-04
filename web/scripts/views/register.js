@@ -98,7 +98,7 @@ export async function registerView(view, params, ctx) {
 function renderNoClan() {
   return emptyState(
     '没有可登记的部落',
-    '登记要求你是该部落的联络员，且部落状态为「正常」。先在小程序或部落档案里完成绑定。',
+    '登记要求你是该部落的联络员，且部落状态为「正常」。',
     '<a class="btn btn--sm" href="#/clans">去部落档案</a>',
   );
 }

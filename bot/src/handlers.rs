@@ -10,7 +10,7 @@ use std::sync::Arc;
 use reqwest::Method;
 use serde_json::Value;
 
-use crate::backend::{Backend, BackendError, Session};
+use crate::backend::{Backend, BackendError};
 use crate::command::{self, Command};
 use crate::config::Config;
 use crate::qq::{Api, IncomingMessage};
@@ -44,15 +44,9 @@ impl Handler {
 
         let command = command::parse(&message.content);
 
-        // 不需要登录态的三类：看菜单、绑定、查部落
+        // 不需要登录态的几类：看菜单、查部落、日记、考试提示
         match &command {
             Command::Menu => return self.menu(),
-            Command::Bind { account_id, code } => {
-                return match self.backend.band(&message.qq, account_id, code).await {
-                    Ok(_) => vec![Reply::ok(format!("成功绑定身份号{account_id}\n"))],
-                    Err(err) => self.fail(err),
-                };
-            }
             Command::ClanInfo { tag } => {
                 return match self.backend.clan(tag).await {
                     Ok(data) => vec![Reply::ok(self.render_clan(&data))],
@@ -67,6 +61,7 @@ impl Handler {
             _ => {}
         }
 
+        // 其余指令都需要身份；QQ 号即身份，首次出现会自动建号，因此总能拿到 token
         let session = match self.backend.session(&message.qq).await {
             Ok(session) => session,
             Err(err) => return self.fail(err),
@@ -74,22 +69,15 @@ impl Handler {
         tracing::debug!(
             qq = %message.qq,
             account_id = session.account_id,
-            bound = session.bound,
+            created = session.created,
             "解析到发送者身份"
         );
 
-        let Some(token) = self.require_session(&session) else {
-            return self.bind_prompt();
+        let Some(token) = session.token.clone() else {
+            return self.fail(BackendError::Unauthorized);
         };
 
         self.execute(&command, &token, &message.qq).await
-    }
-
-    fn require_session(&self, session: &Session) -> Option<String> {
-        if !session.bound {
-            return None;
-        }
-        session.token.clone()
     }
 
     fn menu(&self) -> Vec<Reply> {
@@ -97,16 +85,6 @@ impl Handler {
             Some(spec) => vec![Reply::image(spec.clone())],
             None => vec![Reply::plain(command::menu_text())],
         }
-    }
-
-    fn bind_prompt(&self) -> Vec<Reply> {
-        let mut replies = vec![Reply::plain(
-            "你还没有绑定小程序，请先在小程序里获取验证码，再发送：绑定小程序#身份号#验证码",
-        )];
-        if let Some(spec) = &self.config.bind_image {
-            replies.push(Reply::image(spec.clone()));
-        }
-        replies
     }
 
     /// 对战日记图片：后端不渲染图片，这里把地址模板拼出来（未配置就明说）
@@ -123,9 +101,7 @@ impl Handler {
     fn fail(&self, err: BackendError) -> Vec<Reply> {
         match err {
             BackendError::Biz(msg) => vec![Reply::plain(msg)],
-            BackendError::Unauthorized => vec![Reply::plain(
-                "身份验证失败，请重新发送【绑定小程序#身份号#验证码】后再试~",
-            )],
+            BackendError::Unauthorized => vec![Reply::plain("身份验证失败，请稍后再试~")],
             BackendError::Unavailable(detail) => {
                 tracing::error!(error = %detail, "后端接口不可用");
                 vec![Reply::plain("系统繁忙，请稍后再试~")]
@@ -136,36 +112,12 @@ impl Handler {
     async fn execute(&self, command: &Command, token: &str, qq: &str) -> Vec<Reply> {
         match command {
             Command::Menu
-            | Command::Bind { .. }
             | Command::ClanInfo { .. }
             | Command::Diary { .. }
             | Command::ExamUnavailable => Vec::new(),
 
             Command::Register { tag, opponent } => {
                 self.register(token, tag, opponent.as_deref()).await
-            }
-
-            Command::Unbind => {
-                let data = match self
-                    .backend
-                    .submit(
-                        Method::PUT,
-                        "app/band/qqbot",
-                        token,
-                        &[
-                            ("type", "delete".to_string()),
-                            ("qq", qq.to_string()),
-                        ],
-                    )
-                    .await
-                {
-                    Ok(data) => data,
-                    Err(err) => return self.fail(err),
-                };
-                vec![Reply::ok(format!(
-                    "成功解绑身份号{}\n",
-                    piece(&data, "/openid")
-                ))]
             }
 
             Command::Me => {

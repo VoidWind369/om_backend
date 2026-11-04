@@ -25,11 +25,6 @@ pub enum Command {
         tag: String,
         page: Option<String>,
     },
-    Bind {
-        account_id: String,
-        code: String,
-    },
-    Unbind,
     Me,
     Permissions,
     AddClan {
@@ -195,25 +190,6 @@ pub fn parse(raw: &str) -> Command {
             tag: tag_of(&p, 1),
             page,
         };
-    }
-
-    if compact.contains("绑定小程序#") {
-        let (Some(account_id), Some(code)) = (
-            p.get(1).filter(|value| !value.is_empty()),
-            p.get(2).filter(|value| !value.is_empty()),
-        ) else {
-            return Command::Invalid {
-                hint: "指令格式：绑定小程序#身份号#验证码",
-            };
-        };
-        return Command::Bind {
-            account_id: account_id.to_string(),
-            code: code.to_string(),
-        };
-    }
-
-    if compact.contains("解绑小程序") {
-        return Command::Unbind;
     }
 
     if compact.contains("我的身份") || compact.contains("我的部落") {
@@ -488,8 +464,6 @@ pub const HELP: &[(&str, &str)] = &[
     ("查询部落#部落标签", "查部落积分、联盟、联络员"),
     ("查询日记#部落标签#页码", "查对战日记图片"),
     ("我的身份", "查绑定身份与名下部落"),
-    ("绑定小程序#身份号#验证码", "把 QQ 绑定到小程序身份"),
-    ("解绑小程序", "解除绑定"),
     ("查权限编号", "列出后台权限编号"),
     ("添加部落#标签#名字", "登记新部落"),
     ("添加虫子#标签#名字", "登记寄生虫"),
@@ -633,7 +607,6 @@ mod tests {
     fn missing_arguments_gives_usage_hint() {
         // 光有前缀没有标签：给用法，而不是「程序错误」
         assert!(matches!(parse("部落对战#"), Command::Invalid { .. }));
-        assert!(matches!(parse("绑定小程序#1"), Command::Invalid { .. }));
         // 完全没有分隔符时走兜底话术，与旧版一致
         assert_eq!(parse("部落对战"), Command::Unknown);
     }

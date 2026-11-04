@@ -20,11 +20,8 @@ pub struct Config {
     pub jwt_secret: Vec<u8>,
     /// 兼容旧逻辑里的特殊身份号（旧代码写死 hscoc）
     pub super_openid: String,
-    pub wechat_appid: String,
-    pub wechat_secret: String,
     pub alliance_sources: Vec<AllianceSource>,
     pub alliance_timeout_ms: u64,
-    pub bind_code_ttl_secs: u64,
     pub redis_url: Option<String>,
     pub cors_allow_origin: String,
     /// Web 前端静态资源目录（相对启动目录）
@@ -44,7 +41,7 @@ fn var_or(key: &str, default: &str) -> String {
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         // JWT 密钥与旧版保持一致：md5(b"leinuococ").hexdigest() 作为 HMAC key，
-        // 这样迁移期间旧小程序签发的 token 仍然可用。
+        // 这样迁移期间旧客户端签发的 token 仍然可用。
         let default_secret = {
             use md5::{Digest, Md5};
             let mut hasher = Md5::new();
@@ -78,14 +75,8 @@ impl Config {
                 .map(|v| v.into_bytes())
                 .unwrap_or_else(|| default_secret.into_bytes()),
             super_openid: var_or("SUPER_OPENID", "hscoc"),
-            wechat_appid: var_or("WECHAT_APPID", "wx8f20688602ec636e"),
-            wechat_secret: var_or(
-                "WECHAT_SECRET",
-                "049f8aac304f73e0362cda456e05db9d",
-            ),
             alliance_sources: sources,
             alliance_timeout_ms: var_or("ALLIANCE_TIMEOUT_MS", "3000").parse().unwrap_or(3000),
-            bind_code_ttl_secs: var_or("BIND_CODE_TTL_SECS", "300").parse().unwrap_or(300),
             redis_url: env::var("REDIS_URL").ok().filter(|v| !v.is_empty()),
             cors_allow_origin: var_or("CORS_ALLOW_ORIGIN", "*"),
             web_dir: var_or("WEB_DIR", "web"),

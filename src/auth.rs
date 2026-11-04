@@ -2,7 +2,7 @@
 //!
 //! 兼容旧版：HS256，密钥为 `md5(b"leinuococ").hexdigest()` 的字节串，
 //! payload 为 `{"openid": "...", "time": <unix 秒>}`，有效期 1 小时。
-//! 因此旧小程序里已签发的 token 在新服务上仍然有效，无需强制重新登录。
+//! 因此旧客户端已签发的 token 在新服务上仍然有效，无需强制重新登录。
 
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};

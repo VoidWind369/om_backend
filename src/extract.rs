@@ -1,7 +1,7 @@
 //! 请求提取器。
 //!
 //! `Params` 同时接受 JSON body、表单 body 与 query string，并统一做类型转换，
-//! 从而让小程序（JSON）、QQ 机器人（表单）、后续 Web 前端都能复用同一套接口。
+//! 从而让 QQ 机器人（表单）、Web 前端（JSON）、后续接入方都能复用同一套接口。
 
 use axum::body::Bytes;
 use axum::extract::{FromRequest, FromRequestParts, Request};

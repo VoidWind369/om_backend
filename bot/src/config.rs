@@ -24,8 +24,6 @@ pub struct Config {
     pub allowed_qq: Vec<String>,
     /// 「指令」回复的图片：URL 或本地路径。留空则回文字菜单
     pub menu_image: Option<String>,
-    /// 未绑定时提示里的引导图：URL 或本地路径。留空只回文字
-    pub bind_image: Option<String>,
     /// 「查询日记」图片服务地址模板，支持 {tag} 与 {page} 占位。留空表示未部署
     pub diary_image: Option<String>,
     /// 同时处理的指令上限，防止突发消息打满后端连接
@@ -76,7 +74,6 @@ impl Config {
             backend_timeout_secs: var_or("BOT_HTTP_TIMEOUT_SECS", "30").parse().unwrap_or(30),
             allowed_qq,
             menu_image: optional("BOT_MENU_IMAGE"),
-            bind_image: optional("BOT_BIND_IMAGE"),
             diary_image: optional("BOT_DIARY_IMAGE"),
             max_concurrency: var_or("BOT_MAX_CONCURRENCY", "16").parse().unwrap_or(16),
         })

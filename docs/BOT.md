@@ -21,22 +21,22 @@ QQ 用户
   │  群 @ / 单聊
   ▼
 om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
-                                          │  后端查 qq_bindings
+                                          │  后端查 qq_bindings；无则自动建号并写入
                                           ▼
-                                    { bound, account_id, token }
+                                    { created, account_id, token }
   │
-  └──(token: <用户 token>)──▶ /record、/user、/sure/win ……（与小程序同一套接口、同一套权限校验）
+  └──(token: <用户 token>)──▶ /record、/user、/sure/win ……（与 Web 端同一套接口、同一套权限校验）
 ```
 
 - **服务凭证 `BOT_API_KEY`** 只证明「这是受信任的机器人进程」，不绑定任何用户；
-- **用户 token** 由后端按 `accounts.openid` 签发，有效期 1 小时，payload 与小程序完全一致；
+- **用户 token** 由后端按 `accounts.openid` 签发，有效期 1 小时；
 - 机器人进程**不持有** `JWT_SECRET`，也不持有数据库口令。
 
-> `qq` 参数实际是 QQ 侧的 **openid**：群聊里是 `member_openid`，单聊里是 `user_openid`。二者不同，因此在群里绑定不会让单聊自动可用——这是 QQ 的 openid 机制决定的，旧版同样如此。
+> `qq` 参数实际是 QQ 侧的 **openid**：群聊里是 `member_openid`，单聊里是 `user_openid`。二者不同，因此同一人在不同会话里会被当成不同账号——这是 QQ 的 openid 机制决定的，旧版同样如此。若需要跨群/跨会话同一身份，后续可在 `qq_bindings` 上做人工映射。
 
-### 为什么绑定要单开一个 `/bot/band`
+### 身份模型：QQ 即身份，无需绑定
 
-`PUT /app/band/qqbot` 要求调用方**就是**待绑定的那个微信用户（用 `auth.openid` 校验），机器人拿不到这个 token。`/bot/band` 改用服务凭证放行，但**仍然要求出示小程序里生成的 6 位验证码**——验证码只有该身份本人登录小程序后才能拿到，所以安全性没有下降。
+系统没有微信小程序这条渠道。QQ 开放平台给出的 openid 直接作为账号身份：机器人首次见到某个 QQ 号时，后端以该 openid 新建账号并写入 `qq_bindings`，之后每次都复用。**不再有「绑定 / 解绑」动作，也不需要验证码。**
 
 ## 三、模块职责
 
@@ -61,8 +61,6 @@ om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
 | `部落对战#我方#对手` | `POST record/` | `POST /record` | 用户 token |
 | `查询部落#标签` | `GET user/?tag=`（无 token） | `GET /bot/clan?tag=` | 服务凭证 |
 | `查询日记#标签#页码` | 拼 `119.91.53.206:20021` 图片地址 | 拼 `BOT_DIARY_IMAGE` 模板 | 无 |
-| `绑定小程序#身份号#验证码` | `PUT app/band/qqbot/`（无 token） | `PUT /bot/band` | 服务凭证 + 验证码 |
-| `解绑小程序` | `PUT app/band/qqbot/` | `PUT /app/band/qqbot` | 用户 token |
 | `我的身份` / `我的部落` | `GET qq/one/?qq=` | `GET /qq/one?qq=` | 用户 token |
 | `查权限编号` | `GET user/admin/power/` | `GET /user/admin/power` | 用户 token |
 | `添加部落#` / `添加虫子#` | `PUT user/` | `PUT /user` | 用户 token |
@@ -149,7 +147,6 @@ curl -H "x-bot-key: $BOT_API_KEY" "http://127.0.0.1:8005/bot/session?qq=<已绑�
 | `BOT_MAX_CONCURRENCY` | `16` | 同时处理的指令数 |
 | `BOT_ALLOWED_QQ` | 空 | 白名单，逗号分隔；留空不限制 |
 | `BOT_MENU_IMAGE` | 空 | 「指令」回复图片，URL 或本地路径；留空回文字菜单 |
-| `BOT_BIND_IMAGE` | 空 | 未绑定提示的引导图 |
 | `BOT_DIARY_IMAGE` | 空 | 日记图片模板，支持 `{tag}`、`{page}` |
 
 ## 八、排错
@@ -158,7 +155,6 @@ curl -H "x-bot-key: $BOT_API_KEY" "http://127.0.0.1:8005/bot/session?qq=<已绑�
 | --- | --- |
 | 启动即退出，提示缺少 `QQ_APP_ID` / `BOT_API_KEY` | `.env` 没读到。确认在仓库根目录启动，或 `bot/.env` 存在 |
 | 所有指令回「系统繁忙」 | 后端没起、`OM_API_BASE` 不对，或后端 `BOT_API_KEY` 与机器人不一致（日志里是 401） |
-| 回「身份验证失败…」 | 用户 token 过期（1 小时）或绑定被解除；重新绑定即可 |
-| 回「你还没有绑定小程序…」 | `qq_bindings` 没有该 openid。注意群聊与单聊的 openid 不同 |
+| 回「身份验证失败…」 | 用户 token 过期（1 小时）；在 QQ 里重发任意指令即重新取 token |
 | 网关反复重连 | 看日志里的 `网关异常`：多为 intents 未开通或 access_token 取不到 |
 | 图片发不出 | 本地路径不存在或 URL 不可达；日志有 `读取图片 … 失败` / `上传图片未返回 file_info` |

@@ -6,14 +6,18 @@
 //!
 //! 现在改成：
 //! - 机器人只走 HTTP，凭服务凭证 `x-bot-key`（配置项 `BOT_API_KEY`）调用本模块；
-//! - 由后端把「QQ 号」翻译成「绑定身份」，并签发短期用户 token；
-//! - 机器人拿到 token 后调用其余业务接口，权限校验与小程序完全一致。
+//! - 由后端把「QQ 号」翻译成「账号身份」并签发短期用户 token；
+//! - 机器人拿到 token 后调用其余业务接口，权限校验与 Web 端完全一致。
+//!
+//! 身份模型：QQ 开放平台给的 openid（群内 member_openid / 单聊 user_openid）
+//! 直接作为账号身份。首次见到某个 QQ 号时后端自动建账号并写入 `qq_bindings`，
+//! 因此不再需要微信小程序、也不需要「验证码绑定」这一层——QQ 号本身就是身份。
 
 use axum::extract::State;
 use axum::Json;
 use serde_json::{json, Value};
 
-use crate::api::{ok, ok_ok};
+use crate::api::ok_ok;
 use crate::auth::create_token;
 use crate::db;
 use crate::error::{AppError, AppResult};
@@ -24,7 +28,8 @@ use crate::state::SharedState;
 /// GET /bot/session?qq=
 ///
 /// 机器人每次收到指令时调用，换取该 QQ 用户对应的身份与短期 token。
-/// 未绑定时 `bound=false`，机器人提示用户先绑定小程序。
+/// QQ 号即身份：若 `qq_bindings` 已有记录则复用其账号；否则以该 QQ openid
+/// 新建账号并写入绑定关系（首次使用会返回 `created=true`，供机器人提示）。
 pub async fn session(
     State(state): State<SharedState>,
     _bot: BotAuth,
@@ -32,13 +37,13 @@ pub async fn session(
 ) -> AppResult<Json<Value>> {
     let qq = params.require_string("qq", "缺少 QQ 号")?;
 
-    let Some((_, account_id)) = db::qq_get(&state.pool, &qq).await? else {
-        return Ok(ok_ok(json!({
-            "bound": false,
-            "account_id": Value::Null,
-            "openid": Value::Null,
-            "token": Value::Null,
-        })));
+    let (account_id, created) = match db::qq_get(&state.pool, &qq).await? {
+        Some((_, account_id)) => (account_id, false),
+        None => {
+            let account = db::account_create(&state.pool, &qq).await?;
+            db::qq_bind(&state.pool, &qq, account.id).await?;
+            (account.id, true)
+        }
     };
 
     let account = db::account_get_by_id(&state.pool, account_id)
@@ -48,7 +53,7 @@ pub async fn session(
     let token = create_token(&state.config, &account.openid)?;
 
     Ok(ok_ok(json!({
-        "bound": true,
+        "created": created,
         "account_id": account.id,
         "openid": account.openid,
         "nickname": account.nickname,
@@ -56,50 +61,10 @@ pub async fn session(
     })))
 }
 
-/// PUT /bot/band  QQ 侧绑定小程序
-///
-/// 与 `PUT /app/band/qqbot/` 的区别只有鉴权方式：那条路径要求调用方自己是
-/// 待绑定的微信用户（`auth.openid`），QQ 机器人拿不到这个 token，因此改由
-/// 服务凭证放行。安全性不变——仍然要求出示小程序里生成的 6 位验证码，
-/// 而验证码只有该身份本人登录后才能拿到。
-pub async fn band(
-    State(state): State<SharedState>,
-    _bot: BotAuth,
-    params: Params,
-) -> AppResult<Json<Value>> {
-    let qq = params.require_string("qq", "缺少 QQ 号")?;
-
-    if let Some((_, account_id)) = db::qq_get(&state.pool, &qq).await? {
-        return Err(AppError::biz(format!(
-            "该QQ已绑定身份号【{account_id}】,可发送【解绑小程序】解除绑定~"
-        )));
-    }
-
-    let account_id = params.require_i64("openid", "身份号不存在")?;
-    let account = db::account_get_by_id(&state.pool, account_id)
-        .await?
-        .ok_or_else(|| AppError::biz("身份号不存在"))?;
-
-    let key = format!("openid_code_{}", account.openid);
-    let cached = state.cache.get(&key).await.unwrap_or_default();
-    let provided = params.string("code").unwrap_or_default();
-    if cached.is_empty() || cached != provided {
-        return Err(AppError::biz("验证码错误~"));
-    }
-
-    db::qq_bind(&state.pool, &qq, account.id).await?;
-    state.cache.delete(&key).await;
-
-    Ok(ok(json!({
-        "account_id": account.id,
-        "openid": account.openid,
-    })))
-}
-
 /// GET /bot/clan?tag=
 ///
-/// 未绑定小程序的 QQ 用户也能查部落。`GET /user/` 要求登录态，而这类用户
-/// 恰恰没有身份，所以单开一条只读通道；返回结构与 `/user/` 完全一致。
+/// 未登录的 QQ 用户也能查部落。`GET /user/` 要求登录态，而这条只读通道
+/// 用服务凭证放行；返回结构与 `/user/` 完全一致。
 pub async fn clan(
     State(state): State<SharedState>,
     _bot: BotAuth,

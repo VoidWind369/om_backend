@@ -2,7 +2,7 @@
 //!
 //! 机器人所有数据都从这里取，绝不直连数据库：
 //! - 用服务凭证 `x-bot-key` 调 `/bot/*` 换取「QQ 号 → 身份 + 用户 token」；
-//! - 拿到 token 后按小程序的方式调用业务接口，权限判定与小程序完全一致。
+//! - 拿到 token 后调用业务接口，权限判定与 Web 端完全一致。
 
 use std::time::Duration;
 
@@ -27,7 +27,8 @@ pub type BackendResult<T> = Result<T, BackendError>;
 /// 一个 QQ 用户对应的登录态
 #[derive(Debug, Clone, Default)]
 pub struct Session {
-    pub bound: bool,
+    /// 是否本次新建的账号（机器人可据此提示「已为你创建身份」）
+    pub created: bool,
     pub account_id: Option<i64>,
     pub token: Option<String>,
 }
@@ -128,28 +129,13 @@ impl Backend {
             .await?;
 
         Ok(Session {
-            bound: data.get("bound").and_then(Value::as_bool).unwrap_or(false),
+            created: data.get("created").and_then(Value::as_bool).unwrap_or(false),
             account_id: data.get("account_id").and_then(Value::as_i64),
             token: data.get("token").and_then(Value::as_str).map(str::to_string),
         })
     }
 
-    /// QQ 侧绑定小程序（验证码由小程序生成）
-    pub async fn band(&self, qq: &str, account_id: &str, code: &str) -> BackendResult<Value> {
-        self.call(
-            Method::PUT,
-            "bot/band",
-            None,
-            &[
-                ("qq", qq.to_string()),
-                ("openid", account_id.to_string()),
-                ("code", code.to_string()),
-            ],
-        )
-        .await
-    }
-
-    /// 公开查部落（未绑定用户也能用）
+    /// 公开查部落（未登录用户也能用）
     pub async fn clan(&self, tag: &str) -> BackendResult<Value> {
         self.call(Method::GET, "bot/clan", None, &[("tag", tag.to_string())])
             .await

@@ -80,18 +80,12 @@ fn api_routes() -> Router<SharedState> {
     );
 
     // ---------------- 身份 / 登录 ----------------
-    let router = both(router, "/app/token", axum::routing::get(accounts::app_token));
     // 测试阶段的身份直登：DEV_LOGIN=1 时任何人可凭身份号换 token。
     // OAuth 接上后由 /auth/* 取代，并把 DEV_LOGIN 关回 0。
     let router = both(
         router,
         "/dev/token",
         axum::routing::get(dev::dev_token).post(dev::dev_token),
-    );
-    let router = both(
-        router,
-        "/app/band/qqbot",
-        axum::routing::get(accounts::bind_code).put(accounts::bind_qq),
     );
     let router = both(router, "/openid", axum::routing::get(accounts::get_openid));
     let router = both(
@@ -160,8 +154,9 @@ fn api_routes() -> Router<SharedState> {
     );
 
     // ---------------- QQ 机器人（服务凭证鉴权，非用户 token） ----------------
+    // 机器人首次见到某个 QQ 号时，后端自动以该 QQ openid 建账号并绑定，
+    // 因此不再需要单独的「绑定」接口——QQ 号本身就是身份。
     let router = both(router, "/bot/session", axum::routing::get(bot::session));
-    let router = both(router, "/bot/band", axum::routing::put(bot::band));
     let router = both(router, "/bot/clan", axum::routing::get(bot::clan));
 
     router
