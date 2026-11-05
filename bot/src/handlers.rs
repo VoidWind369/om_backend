@@ -139,7 +139,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::text(self.render_me(&data))]
+                vec![Reply::text(Self::render_me(&data))]
             }
 
             Command::Permissions => {
@@ -470,7 +470,7 @@ impl Handler {
                 );
                 for item in &admins {
                     out.push_str(&format!(
-                        "\n***\n\n**{}**[{}]\n权限：{}\n",
+                        "\n***\n\n**{}**[{}]\n{}\n",
                         piece(item, "/name"),
                         piece(item, "/openid"),
                         render_power_list(item, "/admin_power")
@@ -701,7 +701,7 @@ impl Handler {
         out
     }
 
-    fn render_me(&self, data: &Value) -> String {
+    fn render_me(data: &Value) -> String {
         let mut out = format!("## 我的身份\n\n**身份号**：{}", piece(data, "/openid/id"));
 
         let users = data
@@ -718,7 +718,7 @@ impl Handler {
         for item in &users {
             out.push_str("\n\n***\n\n");
             out.push_str(&format!(
-                "**{}**\n标签：{} | 状态：{} | 联盟：{}\n",
+                "**{}**\n{} | {} | {}\n",
                 piece(item, "/name"),
                 piece(item, "/tag"),
                 piece(item, "/state"),
@@ -776,4 +776,42 @@ fn hour_of(starts_at: &str) -> u32 {
         .collect::<String>()
         .parse()
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// 部落名独占一行完整显示；第二行只放纯值，不带任何字段名，也不截断
+    #[test]
+    fn me_entry_keeps_full_name_and_has_no_keys_on_second_line() {
+        let long_name = "(被盗拉黑)九游 9011_搁浅倾城 互刷";
+        let data = json!({
+            "openid": {
+                "id": 5525,
+                "user": [{
+                    "name": long_name,
+                    "tag": "#8VYJ08JR",
+                    "state": "正常",
+                    "union": "橘盟互刷",
+                    "now_record": null
+                }]
+            }
+        });
+
+        let out = Handler::render_me(&data);
+        assert!(out.contains(long_name), "部落名被省略或截断");
+        assert!(out.contains(&format!("**{long_name}**")), "部落名未独占整行");
+
+        let lines: Vec<&str> = out.lines().collect();
+        let name_line = lines
+            .iter()
+            .position(|line| line.contains(long_name))
+            .unwrap();
+        assert_eq!(lines[name_line + 1], "#8VYJ08JR | 正常 | 橘盟互刷");
+        assert!(!out.contains("标签："), "第二行出现了字段名");
+        assert!(!out.contains("状态："), "第二行出现了字段名");
+        assert!(!out.contains("联盟："), "第二行出现了字段名");
+    }
 }
