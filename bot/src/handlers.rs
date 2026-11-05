@@ -718,7 +718,7 @@ impl Handler {
         for item in &users {
             out.push_str("\n\n***\n\n");
             out.push_str(&format!(
-                "**{}**（{}）\n状态：{} | 联盟：{}\n",
+                "**{}**\n标签：{} | 状态：{} | 联盟：{}\n",
                 piece(item, "/name"),
                 piece(item, "/tag"),
                 piece(item, "/state"),
