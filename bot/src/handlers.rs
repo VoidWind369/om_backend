@@ -333,8 +333,9 @@ impl Handler {
                 };
                 let mut out = String::from("## 所有保赢\n\n标签 | 名字 | 联盟 | 次数\n");
                 for item in data.as_array().cloned().unwrap_or_default() {
+                    // 行首 # 同样需要转义，否则被 QQ markdown 当成标题
                     out.push_str(&format!(
-                        "\n{} | {} | {} | **{}**\n",
+                        "\n\\{} | {} | {} | **{}**\n",
                         piece(&item, "/tag__tag"),
                         piece(&item, "/tag__name"),
                         piece(&item, "/tag__union"),
@@ -717,8 +718,10 @@ impl Handler {
 
         for item in &users {
             out.push_str("\n\n***\n\n");
+            // 行首 # 会被 QQ markdown 当成标题（大字体），加反斜杠转义，
+            // 渲染结果仍是 #8VYJ08JR，不换行、不省略、内容不变
             out.push_str(&format!(
-                "**{}**\n{} | {} | {}\n",
+                "**{}**\n\\{} | {} | {}\n",
                 piece(item, "/name"),
                 piece(item, "/tag"),
                 piece(item, "/state"),
@@ -809,7 +812,8 @@ mod tests {
             .iter()
             .position(|line| line.contains(long_name))
             .unwrap();
-        assert_eq!(lines[name_line + 1], "#8VYJ08JR | 正常 | 橘盟互刷");
+        // 第二行以 \# 转义开头，避免行首 # 被 QQ markdown 渲染成标题（大字体）
+        assert_eq!(lines[name_line + 1], "\\#8VYJ08JR | 正常 | 橘盟互刷");
         assert!(!out.contains("标签："), "第二行出现了字段名");
         assert!(!out.contains("状态："), "第二行出现了字段名");
         assert!(!out.contains("联盟："), "第二行出现了字段名");
