@@ -702,10 +702,7 @@ impl Handler {
     }
 
     fn render_me(&self, data: &Value) -> String {
-        let mut out = format!(
-            "## 我的身份\n\n**身份号**：{}\n\n***\n",
-            piece(data, "/openid/id")
-        );
+        let mut out = format!("## 我的身份\n\n**身份号**：{}", piece(data, "/openid/id"));
 
         let users = data
             .pointer("/openid/user")
@@ -714,13 +711,14 @@ impl Handler {
             .unwrap_or_default();
 
         if users.is_empty() {
-            out.push_str("该身份号没有绑定部落，请联系管理绑定~\n");
+            out.push_str("\n\n该身份号没有绑定部落，请联系管理绑定~");
             return out;
         }
 
         for item in &users {
+            out.push_str("\n\n***\n\n");
             out.push_str(&format!(
-                "\n**{}**\n{}\n{} | {}\n",
+                "**{}**（{}）\n状态：{} | 联盟：{}\n",
                 piece(item, "/name"),
                 piece(item, "/tag"),
                 piece(item, "/state"),
