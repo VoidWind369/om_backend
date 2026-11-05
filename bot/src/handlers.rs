@@ -49,14 +49,14 @@ impl Handler {
             Command::Menu => return self.menu(),
             Command::ClanInfo { tag } => {
                 return match self.backend.clan(tag).await {
-                    Ok(data) => vec![Reply::markdown(self.render_clan(&data))],
+                    Ok(data) => vec![Reply::text(self.render_clan(&data))],
                     Err(err) => self.fail(err),
                 };
             }
             // 日记由机器人本地渲染，数据走只读通道，不需要登录态
             Command::Diary { tag, page } => return self.diary(tag, page.as_deref()).await,
             Command::ExamUnavailable => {
-                return vec![Reply::plain("考试功能未随数据迁移，暂不可用~")];
+                return vec![Reply::text("考试功能未随数据迁移，暂不可用~")];
             }
             _ => {}
         }
@@ -87,7 +87,7 @@ impl Handler {
             Ok(bytes) => vec![Reply::image(bytes)],
             Err(err) => {
                 tracing::error!(error = %err, "生成指令图片失败，回退文字菜单");
-                vec![Reply::markdown(command::menu_text())]
+                vec![Reply::text(command::menu_text())]
             }
         }
     }
@@ -103,18 +103,18 @@ impl Handler {
             Ok(bytes) => vec![Reply::image(bytes)],
             Err(err) => {
                 tracing::error!(error = %err, "生成对战日记图片失败");
-                vec![Reply::plain("日记图片生成失败，请稍后再试~")]
+                vec![Reply::text("日记图片生成失败，请稍后再试~")]
             }
         }
     }
 
     fn fail(&self, err: BackendError) -> Vec<Reply> {
         match err {
-            BackendError::Biz(msg) => vec![Reply::plain(msg)],
-            BackendError::Unauthorized => vec![Reply::plain("身份验证失败，请稍后再试~")],
+            BackendError::Biz(msg) => vec![Reply::text(msg)],
+            BackendError::Unauthorized => vec![Reply::text("身份验证失败，请稍后再试~")],
             BackendError::Unavailable(detail) => {
                 tracing::error!(error = %detail, "后端接口不可用");
-                vec![Reply::plain("系统繁忙，请稍后再试~")]
+                vec![Reply::text("系统繁忙，请稍后再试~")]
             }
         }
     }
@@ -139,7 +139,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::markdown(self.render_me(&data))]
+                vec![Reply::text(self.render_me(&data))]
             }
 
             Command::Permissions => {
@@ -155,7 +155,7 @@ impl Handler {
                         piece(&item, "/name")
                     ));
                 }
-                vec![Reply::markdown(out)]
+                vec![Reply::text(out)]
             }
 
             Command::AddClan { tag, name, worm } => {
@@ -176,7 +176,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "标签：{}\n名字：{}\n状态：{}\n",
                     piece(&data, "/tag"),
                     piece(&data, "/name"),
@@ -197,7 +197,7 @@ impl Handler {
                 {
                     return self.fail(err);
                 }
-                vec![Reply::ok(format!("『{tag}』记录已删除，重新登记即可。\n"))]
+                vec![Reply::text(format!("『{tag}』记录已删除，重新登记即可。\n"))]
             }
 
             Command::SetState { tag, state } => {
@@ -214,7 +214,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "部落标签：{}\n部落名字：{}\n现在状态：{}\n",
                     piece(&data, "/tag"),
                     piece(&data, "/name"),
@@ -236,7 +236,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "部落标签：{}\n部落名字：{}\n",
                     piece(&data, "/tag"),
                     piece(&data, "/name")
@@ -261,7 +261,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "部落标签：{tag}\n积分变动：{}\n",
                     piece(&data, "/score")
                 ))]
@@ -271,7 +271,7 @@ impl Handler {
                 if let Err(err) = self.backend.get("time/lock", token, &[]).await {
                     return self.fail(err);
                 }
-                vec![Reply::ok("开启新一轮部落战，登记功能已开放~\n")]
+                vec![Reply::text("开启新一轮部落战，登记功能已开放~\n")]
             }
 
             Command::PublishTime { time, is_40 } => {
@@ -284,7 +284,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "人数：50人\n轮数：{}\n时间：{}\n",
                     piece(&data, "/id"),
                     piece(&data, "/time")
@@ -304,7 +304,7 @@ impl Handler {
                 {
                     return self.fail(err);
                 }
-                vec![Reply::ok(format!("『{tag}』更新成功~\n"))]
+                vec![Reply::text(format!("『{tag}』更新成功~\n"))]
             }
 
             Command::Reverse { tag, offset } => {
@@ -323,7 +323,7 @@ impl Handler {
                 {
                     return self.fail(err);
                 }
-                vec![Reply::ok(format!("『{tag}』逆转输赢成功~\n"))]
+                vec![Reply::text(format!("『{tag}』逆转输赢成功~\n"))]
             }
 
             Command::AllTickets => {
@@ -341,7 +341,7 @@ impl Handler {
                         piece(&item, "/num")
                     ));
                 }
-                vec![Reply::markdown(out)]
+                vec![Reply::text(out)]
             }
 
             Command::AddTicket { tag, num } => {
@@ -357,7 +357,7 @@ impl Handler {
                 {
                     return self.fail(err);
                 }
-                vec![Reply::ok(format!("『{tag}』逆转券添加{num}次成功~\n"))]
+                vec![Reply::text(format!("『{tag}』逆转券添加{num}次成功~\n"))]
             }
 
             Command::DeleteTicket { id } => {
@@ -368,7 +368,7 @@ impl Handler {
                 {
                     return self.fail(err);
                 }
-                vec![Reply::ok(format!("id为『{id}』删除成功~\n"))]
+                vec![Reply::text(format!("id为『{id}』删除成功~\n"))]
             }
 
             Command::QueryTicket { tag } => {
@@ -382,7 +382,7 @@ impl Handler {
                 };
                 let tickets = data.as_array().cloned().unwrap_or_default();
                 if tickets.is_empty() {
-                    return vec![Reply::plain("该部落没有逆转券~")];
+                    return vec![Reply::text("该部落没有逆转券~")];
                 }
                 let first = &tickets[0];
                 let mut out = format!(
@@ -402,7 +402,7 @@ impl Handler {
                         if used.is_empty() { "待用".to_string() } else { used }
                     ));
                 }
-                vec![Reply::markdown(out)]
+                vec![Reply::text(out)]
             }
 
             Command::RemoveAdmin { id } => {
@@ -419,7 +419,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "管理【{}】删除成功~\n",
                     piece(&data, "/name")
                 ))]
@@ -443,7 +443,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "名字：{}\n联盟：{}\n权限：\n{}\n",
                     piece(&data, "/name"),
                     piece(&data, "/union"),
@@ -462,7 +462,7 @@ impl Handler {
                 };
                 let admins = data.as_array().cloned().unwrap_or_default();
                 if admins.is_empty() {
-                    return vec![Reply::plain("该联盟无管理")];
+                    return vec![Reply::text("该联盟无管理")];
                 }
                 let mut out = format!(
                     "## 联盟管理\n\n**所属联盟**：{}\n",
@@ -476,7 +476,7 @@ impl Handler {
                         render_power_list(item, "/admin_power")
                     ));
                 }
-                vec![Reply::markdown(out)]
+                vec![Reply::text(out)]
             }
 
             Command::AddContact { account_id, tag } => {
@@ -493,7 +493,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "标签：{}\n身份：{}\n",
                     piece(&data, "/tag"),
                     piece(&data, "/id")
@@ -514,7 +514,7 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::ok(format!(
+                vec![Reply::text(format!(
                     "标签：{}\n身份：{}\n",
                     piece(&data, "/tag"),
                     piece(&data, "/openid")
@@ -534,7 +534,7 @@ impl Handler {
                 {
                     return self.fail(err);
                 }
-                vec![Reply::ok(format!("{tag}部落转移成功~\n"))]
+                vec![Reply::text(format!("{tag}部落转移成功~\n"))]
             }
 
             Command::BalanceScore { delta, max } => {
@@ -552,8 +552,8 @@ impl Handler {
                     Err(err) => return self.fail(err),
                 };
                 vec![
-                    Reply::plain("开始平衡积分~"),
-                    Reply::ok(format!(
+                    Reply::text("开始平衡积分~"),
+                    Reply::text(format!(
                         "积分变动：{delta}\n临界积分：{max}\n联盟：{}\n",
                         piece(&data, "/union")
                     )),
@@ -580,11 +580,11 @@ impl Handler {
                 if hour_of(&starts_at) < 12 {
                     out.push_str("\nPs:注意时间是早上~\n");
                 }
-                vec![Reply::ok(out)]
+                vec![Reply::text(out)]
             }
 
-            Command::Invalid { hint } => vec![Reply::plain(*hint)],
-            Command::Unknown => vec![Reply::plain("我还不会这个指令，请检查指令~")],
+            Command::Invalid { hint } => vec![Reply::text(*hint)],
+            Command::Unknown => vec![Reply::text("我还不会这个指令，请检查指令~")],
         }
     }
 
@@ -609,7 +609,7 @@ impl Handler {
             Err(err) => return self.fail(err),
         };
 
-        vec![Reply::ok(self.render_register(&data))]
+        vec![Reply::text(self.render_register(&data))]
     }
 
     fn render_register(&self, data: &Value) -> String {
