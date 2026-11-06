@@ -120,7 +120,8 @@ async fn send_replies(
 
         if let Some(text) = reply.render(is_group) {
             let text = with_test_tag(text, test_tag);
-            api.send_markdown(&message.chat, &message.msg_id, seq, &text)
+            let keyboard = reply.keyboard(is_group);
+            api.send_markdown(&message.chat, &message.msg_id, seq, &text, keyboard.as_ref())
                 .await?;
         }
     }

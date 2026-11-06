@@ -4,19 +4,49 @@
 //! 不再额外加成功横幅、分割线、落款或块引用装饰。
 //! 发送层若被平台拒绝 markdown（无权限等），自动降级为纯文本，见 `qq::Api::send_markdown`。
 
-use serde_json::Value;
+use serde_json::{json, Value};
+
+/// QQ markdown 消息按钮：点击后把 `command` 作为指令发出（action.type=2）。
+#[derive(Debug, Clone)]
+pub struct Button {
+    pub label: String,
+    pub command: String,
+}
+
+impl Button {
+    pub fn new(label: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            command: command.into(),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Reply {
-    /// markdown 文本
-    Text(String),
+    /// markdown 文本，可挂载官方消息按钮（仅 markdown 消息支持 keyboard）
+    Text {
+        content: String,
+        buttons: Vec<Button>,
+    },
     /// 机器人本地生成的 PNG 字节，走 QQ 富媒体二进制直传
     Image(Vec<u8>),
 }
 
 impl Reply {
     pub fn text(content: impl Into<String>) -> Self {
-        Self::Text(content.into())
+        Self::Text {
+            content: content.into(),
+            buttons: Vec::new(),
+        }
+    }
+
+    /// 带按钮的 markdown 文本
+    pub fn with_buttons(content: impl Into<String>, buttons: Vec<Button>) -> Self {
+        Self::Text {
+            content: content.into(),
+            buttons,
+        }
     }
 
     /// 图片：本地生成的 PNG 字节
@@ -27,7 +57,7 @@ impl Reply {
     /// 渲染成最终发送的 markdown 文本。群聊比单聊多一个前置换行，与旧实现一致。
     pub fn render(&self, is_group: bool) -> Option<String> {
         match self {
-            Reply::Text(content) => {
+            Reply::Text { content, .. } => {
                 let body = content.trim();
                 if body.is_empty() {
                     return None;
@@ -48,6 +78,48 @@ impl Reply {
             Reply::Image(bytes) => Some(bytes.clone()),
             _ => None,
         }
+    }
+
+    /// 官方 `keyboard` 字段：一行按钮，无按钮时返回 None（payload 与原来完全一致）。
+    ///
+    /// `enter` 仅单聊可用（官方限制）：单聊点击直接发送指令，群聊点击后指令进输入框。
+    /// `permission.type=2` = 所有人可点。
+    pub fn keyboard(&self, is_group: bool) -> Option<Value> {
+        let buttons = match self {
+            Reply::Text { buttons, .. } => buttons,
+            Reply::Image(_) => return None,
+        };
+        if buttons.is_empty() {
+            return None;
+        }
+
+        let row: Vec<Value> = buttons
+            .iter()
+            .enumerate()
+            .map(|(index, button)| {
+                let mut action = json!({
+                    "type": 2,
+                    "permission": { "type": 2 },
+                    "data": button.command,
+                    "unsupport_tips": format!("请手动发送：{}", button.command),
+                    "reply": false,
+                });
+                if !is_group {
+                    action["enter"] = json!(true);
+                }
+                json!({
+                    "id": (index + 1).to_string(),
+                    "render_data": {
+                        "label": button.label,
+                        "visited_label": button.label,
+                        "style": 1,
+                    },
+                    "action": action,
+                })
+            })
+            .collect();
+
+        Some(json!({ "content": { "rows": [{ "buttons": row }] } }))
     }
 }
 
@@ -93,6 +165,32 @@ mod tests {
     #[test]
     fn empty_text_renders_nothing() {
         assert!(Reply::text("  \n").render(false).is_none());
+    }
+
+    #[test]
+    fn keyboard_builds_two_command_buttons() {
+        assert!(Reply::text("正文").keyboard(false).is_none(), "无按钮不该带 keyboard");
+
+        let reply = Reply::with_buttons(
+            "## 部落对战",
+            vec![
+                Button::new("查我方部落", "查询部落#ABC"),
+                Button::new("查对方部落", "查询部落#DEF"),
+            ],
+        );
+        let single = reply.keyboard(false).unwrap();
+        let buttons = single["content"]["rows"][0]["buttons"].as_array().unwrap();
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[0]["render_data"]["label"], "查我方部落");
+        assert_eq!(buttons[0]["action"]["type"], 2);
+        assert_eq!(buttons[0]["action"]["data"], "查询部落#ABC");
+        assert_eq!(buttons[0]["action"]["permission"]["type"], 2);
+        assert_eq!(buttons[0]["action"]["enter"], true, "单聊应自动发送指令");
+        assert_eq!(buttons[1]["action"]["data"], "查询部落#DEF");
+
+        let group = reply.keyboard(true).unwrap();
+        let group_buttons = &group["content"]["rows"][0]["buttons"][0];
+        assert!(group_buttons["action"].get("enter").is_none(), "群聊不能带 enter");
     }
 }
 

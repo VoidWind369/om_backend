@@ -14,7 +14,7 @@ use crate::backend::{Backend, BackendError};
 use crate::command::{self, Command};
 use crate::config::Config;
 use crate::qq::{Api, IncomingMessage};
-use crate::reply::{piece, piece_or, Reply};
+use crate::reply::{piece, piece_or, Button, Reply};
 
 pub struct Handler {
     api: Arc<Api>,
@@ -610,44 +610,62 @@ impl Handler {
             Err(err) => return self.fail(err),
         };
 
-        vec![Reply::text(self.render_register(&data))]
+        let buttons = Self::register_buttons(&data);
+        vec![Reply::with_buttons(self.render_register(&data), buttons)]
+    }
+
+    /// 我方/对方各挂一个「查询部落」指令按钮；标签为空时不生成无效指令。
+    /// 指令里的标签不带 `#`，`command::parse` 会统一补上。
+    fn register_buttons(data: &Value) -> Vec<Button> {
+        let mut buttons = Vec::new();
+        let my_tag = piece(data, "/tag").trim_start_matches('#').to_string();
+        if !my_tag.is_empty() {
+            buttons.push(Button::new("查我方部落", format!("查询部落#{my_tag}")));
+        }
+        let opponent_tag = piece(data, "/opponent_clan/tag")
+            .trim_start_matches('#')
+            .to_string();
+        if !opponent_tag.is_empty() {
+            buttons.push(Button::new("查对方部落", format!("查询部落#{opponent_tag}")));
+        }
+        buttons
     }
 
     fn render_register(&self, data: &Value) -> String {
         let state = piece(data, "/state");
-        let mut out = String::new();
+        let mut out = String::from("## 部落对战\n\n");
 
-        out.push_str(&format!("我方标签：{}\n", piece(data, "/tag")));
-        out.push_str(&format!("我方名字：{}\n", piece(data, "/my_clan_name")));
+        out.push_str(&format!("**我方标签**：{}\n", piece(data, "/tag")));
+        out.push_str(&format!("**我方名字**：{}\n", piece(data, "/my_clan_name")));
         out.push_str(&format!(
-            "对手标签：{}\n",
+            "**对手标签**：{}\n",
             piece(data, "/opponent_clan/tag")
         ));
         out.push_str(&format!(
-            "对手名字：{}\n",
+            "**对手名字**：{}\n",
             piece(data, "/opponent_clan/name").replace('.', "。")
         ));
         out.push_str(&format!(
-            "对手联盟：{}\n",
+            "**对手联盟**：{}\n",
             piece(data, "/opponent_clan/union")
         ));
-        out.push_str(&format!("对战结果：{}\n", piece(data, "/result")));
-        out.push_str(&format!("当前轮数：{}\n", piece(data, "/time")));
-        out.push_str(&format!("对战状态：{state}\n"));
+        out.push_str(&format!("**对战结果**：{}\n", piece(data, "/result")));
+        out.push_str(&format!("**当前轮数**：{}\n", piece(data, "/time")));
+        out.push_str(&format!("**对战状态**：{state}\n"));
 
         if state == "本盟匹配" || state == "合作联盟" {
             out.push_str(&format!(
-                "连输次数：{}：{}\n",
+                "**连输次数**：{}：{}\n",
                 piece(data, "/losenum/0"),
                 piece(data, "/losenum/1")
             ));
 
             let union = piece(data, "/opponent_clan/union");
             if state == "本盟匹配" && (union == "互刷Z盟" || union == "橘盟互刷") {
-                out.push_str(&format!("输赢方式：比{}\n", piece(data, "/method")));
+                out.push_str(&format!("**输赢方式**：比{}\n", piece(data, "/method")));
             } else {
                 out.push_str(&format!(
-                    "上轮积分：{}：{}\n",
+                    "**上轮积分**：{}：{}\n",
                     piece(data, "/historical_score"),
                     piece_or(data, "/opponent_score", "0")
                 ));
@@ -659,14 +677,14 @@ impl Handler {
                 .unwrap_or(false)
             {
                 out.push_str(&format!(
-                    "积分变动：{}\n",
+                    "**积分变动**：{}\n",
                     piece(data, "/scorechange/score")
                 ));
             }
 
-            out.push_str("\n***\n\n> **注意**\n");
+            out.push_str("\n***\n\n**注意**\n");
             out.push_str(&format!(
-                "> 对手上轮匹配：{}\n",
+                "对手上轮匹配：{}\n",
                 piece(data, "/opponent_last_state")
             ));
         }
@@ -817,5 +835,30 @@ mod tests {
         assert!(!out.contains("标签："), "第二行出现了字段名");
         assert!(!out.contains("状态："), "第二行出现了字段名");
         assert!(!out.contains("联盟："), "第二行出现了字段名");
+    }
+
+    /// 按钮点出来的指令必须能被解析成「查询部落」，标签由 parse 补 #
+    #[test]
+    fn register_buttons_dispatch_to_clan_query() {
+        let data = json!({
+            "tag": "#ABC",
+            "opponent_clan": { "tag": "#DEF" }
+        });
+        let buttons = Handler::register_buttons(&data);
+        assert_eq!(buttons.len(), 2);
+        assert_eq!(buttons[0].label, "查我方部落");
+        assert_eq!(buttons[1].label, "查对方部落");
+        assert!(matches!(
+            command::parse(&buttons[0].command),
+            Command::ClanInfo { tag } if tag == "#ABC"
+        ));
+        assert!(matches!(
+            command::parse(&buttons[1].command),
+            Command::ClanInfo { tag } if tag == "#DEF"
+        ));
+
+        // 没有对手时只挂我方按钮，不生成空指令
+        let no_opponent = json!({ "tag": "#ABC", "opponent_clan": { "tag": "" } });
+        assert_eq!(Handler::register_buttons(&no_opponent).len(), 1);
     }
 }

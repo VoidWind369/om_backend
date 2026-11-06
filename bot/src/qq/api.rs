@@ -143,22 +143,41 @@ impl Api {
     /// 发送 markdown 消息（msg_type=2，被动回复，必须在 5 分钟内、且同一 msg_id 最多 5 条）。
     ///
     /// 平台约束：传了 markdown 后 `content`/`ark` 必须为空，所以 payload 不带 content 字段。
-    /// 若平台拒绝 markdown（无权限等），自动降级为纯文本重发一次，保证回复不丢。
+    /// `keyboard` 是可选的消息按钮（仅 markdown 支持）；带按钮失败时先去掉按钮重试
+    /// markdown 保住排版，仍失败才降级为纯文本，保证回复不丢。
     pub async fn send_markdown(
         &self,
         chat: &Chat,
         msg_id: &str,
         seq: i64,
         content: &str,
+        keyboard: Option<&Value>,
     ) -> anyhow::Result<()> {
-        let payload = json!({
+        let mut payload = json!({
             "msg_type": 2,
             "markdown": { "content": content },
             "msg_id": msg_id,
             "msg_seq": seq,
         });
-        if let Err(err) = self.post_json(&chat.message_path(), payload).await {
-            tracing::warn!(error = %err, "markdown 发送失败，降级为纯文本重发");
+        if let Some(keyboard) = keyboard {
+            payload["keyboard"] = keyboard.clone();
+        }
+
+        if let Err(err) = self.post_json(&chat.message_path(), payload.clone()).await {
+            tracing::warn!(error = %err, "markdown 发送失败，尝试重发");
+            if keyboard.is_some() {
+                let mut without_buttons = payload.clone();
+                if let Some(fields) = without_buttons.as_object_mut() {
+                    fields.remove("keyboard");
+                }
+                if self
+                    .post_json(&chat.message_path(), without_buttons)
+                    .await
+                    .is_ok()
+                {
+                    return Ok(());
+                }
+            }
             let fallback = json!({
                 "content": content,
                 "msg_type": 0,
