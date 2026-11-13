@@ -733,7 +733,10 @@ impl Handler {
     }
 
     fn render_me(data: &Value) -> String {
-        let mut out = format!("## 我的身份\n\n**身份号**：{}", piece(data, "/openid/id"));
+        // 抬头统一用身份号本身，如「1042的部落」；身份号为空时退回「我的部落」
+        let id = piece(data, "/openid/id");
+        let who = if id.is_empty() { "我".to_string() } else { id };
+        let mut out = format!("## {who}的部落");
 
         let users = data
             .pointer("/openid/user")
@@ -866,7 +869,10 @@ mod tests {
             }
         });
         let out = Handler::render_me(&data);
-        assert!(out.starts_with("## 我的身份\n\n**身份号**：1042"));
+        // 抬头统一为「xxxx的部落」，不再写「我的身份」和身份号那行
+        assert_eq!(out.lines().next().unwrap(), "## 1042的部落");
+        assert!(!out.contains("我的身份"), "抬头不应再写「我的身份」");
+        assert!(!out.contains("**身份号**"), "身份号那行应已删除");
         assert!(out.contains("**海王星**\n\\#200RGYQ | 正常 | 黑白不战"));
         assert!(!out.contains("标签：") && !out.contains("状态：") && !out.contains("联盟："));
         // 解析出的指令确实携带这个身份号
