@@ -88,15 +88,20 @@ pub async fn check_openids(
 }
 
 /// GET /qq/one/?qq= QQ 机器人查询绑定关系（公开）
+///
+/// 传 `id` 时按身份号直查（「查询身份#身份号」），不传则按 QQ 号查（「我的身份」）。
+/// 两种入口返回结构完全一致，机器人侧复用同一套排版。
 pub async fn qq_detail(State(state): State<SharedState>, params: Params) -> AppResult<Json<Value>> {
-    let qq = params.require_string("qq", "数据不存在")?;
-    let Some((_, account_id)) = db::qq_get(&state.pool, &qq).await? else {
-        return Err(AppError::biz("数据不存在"));
-    };
-
-    let account = db::account_get_by_id(&state.pool, account_id)
-        .await?
-        .ok_or_else(|| AppError::biz("数据不存在"))?;
+    let account = (if let Some(id) = params.i64("id") {
+        db::account_get_by_id(&state.pool, id).await?
+    } else {
+        let qq = params.require_string("qq", "数据不存在")?;
+        let Some((_, account_id)) = db::qq_get(&state.pool, &qq).await? else {
+            return Err(AppError::biz("数据不存在"));
+        };
+        db::account_get_by_id(&state.pool, account_id).await?
+    })
+    .ok_or_else(|| AppError::biz("数据不存在"))?;
 
     let clans = db::clan_list_by_account(&state.pool, &account.openid).await?;
     let round = db::round_current_open(&state.pool).await?;

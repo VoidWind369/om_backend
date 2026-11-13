@@ -142,6 +142,18 @@ impl Handler {
                 vec![Reply::text(Self::render_me(&data))]
             }
 
+            Command::QueryIdentity { id } => {
+                let data = match self
+                    .backend
+                    .get("qq/one", token, &[("id", id.clone())])
+                    .await
+                {
+                    Ok(data) => data,
+                    Err(err) => return self.fail(err),
+                };
+                vec![Reply::text(Self::render_me(&data))]
+            }
+
             Command::Permissions => {
                 let data = match self.backend.get("user/admin/power", token, &[]).await {
                     Ok(data) => data,
@@ -835,6 +847,33 @@ mod tests {
         assert!(!out.contains("标签："), "第二行出现了字段名");
         assert!(!out.contains("状态："), "第二行出现了字段名");
         assert!(!out.contains("联盟："), "第二行出现了字段名");
+    }
+
+    /// 「查询身份#身份号」走的是 /qq/one?id=，返回结构与「我的身份」相同，
+    /// 因此必须复用 render_me，排版一字不差。
+    #[test]
+    fn identity_query_reuses_me_layout() {
+        let data = json!({
+            "openid": {
+                "id": 1042,
+                "user": [{
+                    "name": "海王星",
+                    "tag": "#200RGYQ",
+                    "state": "正常",
+                    "union": "黑白不战",
+                    "now_record": null
+                }]
+            }
+        });
+        let out = Handler::render_me(&data);
+        assert!(out.starts_with("## 我的身份\n\n**身份号**：1042"));
+        assert!(out.contains("**海王星**\n\\#200RGYQ | 正常 | 黑白不战"));
+        assert!(!out.contains("标签：") && !out.contains("状态：") && !out.contains("联盟："));
+        // 解析出的指令确实携带这个身份号
+        assert_eq!(
+            crate::command::parse("查询身份#1042"),
+            Command::QueryIdentity { id: "1042".into() }
+        );
     }
 
     /// 按钮点出来的指令必须能被解析成「查询部落」，标签由 parse 补 #

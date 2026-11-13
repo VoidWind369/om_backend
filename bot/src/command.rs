@@ -26,6 +26,10 @@ pub enum Command {
         page: Option<String>,
     },
     Me,
+    /// 按身份号查该身份号绑定的部落，排版与「我的身份」完全一致
+    QueryIdentity {
+        id: String,
+    },
     Permissions,
     AddClan {
         tag: String,
@@ -194,6 +198,21 @@ pub fn parse(raw: &str) -> Command {
 
     if compact.contains("我的身份") || compact.contains("我的部落") {
         return Command::Me;
+    }
+
+    if compact.contains("查询身份#")
+        || compact.contains("查身份#")
+        || compact.contains("查询身份号#")
+        || compact.contains("查身份号#")
+    {
+        let Some(id) = p.get(1).filter(|value| !value.is_empty()) else {
+            return Command::Invalid {
+                hint: "指令格式：查询身份#身份号",
+            };
+        };
+        return Command::QueryIdentity {
+            id: id.to_string(),
+        };
     }
 
     if compact.contains("查权限编号") {
@@ -464,6 +483,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("查询部落#部落标签", "查部落积分、联盟、联络员"),
     ("查询日记#部落标签#页码", "查对战日记图片"),
     ("我的身份", "查绑定身份与名下部落"),
+    ("查询身份#身份号", "查该身份号绑定的部落"),
     ("查权限编号", "列出后台权限编号"),
     ("添加部落#标签#名字", "登记新部落"),
     ("添加虫子#标签#名字", "登记寄生虫"),
@@ -513,6 +533,27 @@ mod tests {
         assert_eq!(c("部落对战＃ ABC ＃ DEF"), "部落对战#ABC#DEF");
         assert_eq!(c("部落对战井 ABC"), "部落对战#ABC");
         assert_eq!(c(" 我的身份 "), "我的身份");
+    }
+
+    #[test]
+    fn parses_identity_query_by_account_id() {
+        assert_eq!(
+            parse("查询身份#5525"),
+            Command::QueryIdentity { id: "5525".into() }
+        );
+        // 短别名与全角分隔符、空格都要能识别
+        assert_eq!(
+            parse(" 查身份井 5525 "),
+            Command::QueryIdentity { id: "5525".into() }
+        );
+        assert_eq!(
+            parse("查询身份号#5525"),
+            Command::QueryIdentity { id: "5525".into() }
+        );
+        // 不带身份号给用法提示，不能落到「我还不会这个指令」
+        assert!(matches!(parse("查询身份#"), Command::Invalid { .. }));
+        // 不能抢走「我的身份」
+        assert_eq!(parse("我的身份"), Command::Me);
     }
 
     #[test]
