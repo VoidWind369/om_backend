@@ -111,14 +111,20 @@ function wireGate() {
     errorNode.hidden = true;
 
     const raw = $('#gateOpenid').value.trim();
+    const code = $('#gateCode').value.trim();
     if (!raw) {
-      fail('先填身份号或部落标签');
+      fail('先填身份号');
+      return;
+    }
+    if (!code) {
+      fail('先填登录码：私聊 QQ 机器人发送「登录」获取');
       return;
     }
 
     busy(true);
     try {
-      const data = await api('/dev/token/', { query: { openid: raw } });
+      // 身份号 + 登录码换 token；登录码由 QQ 私聊机器人「登录」生成，一次有效
+      const data = await api('/login/', { method: 'POST', body: { id: raw, code } });
       tokenStore.set(data.token);
       const ok = await enterApp();
       if (!ok) {
@@ -128,12 +134,7 @@ function wireGate() {
       busy(false);
     } catch (error) {
       busy(false);
-      const status = error.status;
-      fail(
-        status === 403
-          ? error.message || '服务端未开启身份直登，请联系管理员'
-          : error.message || '接入失败',
-      );
+      fail(error.message || '接入失败');
     }
   });
 

@@ -141,6 +141,32 @@ impl Backend {
             .await
     }
 
+    /// 为身份生成网站登录码（服务凭证）。返回 `(登录码, 有效期分钟数)`。
+    pub async fn login_code(&self, account_id: i64) -> BackendResult<(String, i64)> {
+        let data = self
+            .call(
+                Method::GET,
+                "bot/login-code",
+                None,
+                &[("id", account_id.to_string())],
+            )
+            .await?;
+
+        let code = data
+            .get("code")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        if code.is_empty() {
+            return Err(BackendError::Unavailable("登录码为空".into()));
+        }
+        let ttl = data
+            .get("expires_in_minutes")
+            .and_then(Value::as_i64)
+            .unwrap_or(5);
+        Ok((code, ttl))
+    }
+
     /// 对战日记数据（服务凭证只读，与 `/record` 同源）。机器人用它本地渲染图片。
     pub async fn record(&self, tag: &str, r#type: &str) -> BackendResult<Value> {
         self.call(

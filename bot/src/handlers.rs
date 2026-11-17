@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::backend::{Backend, BackendError};
 use crate::command::{self, Command};
 use crate::config::Config;
-use crate::qq::{Api, IncomingMessage};
+use crate::qq::{Api, Chat, IncomingMessage};
 use crate::reply::{piece, piece_or, Button, Reply};
 
 pub struct Handler {
@@ -55,6 +55,10 @@ impl Handler {
             }
             // 日记由机器人本地渲染，数据走只读通道，不需要登录态
             Command::Diary { tag, page } => return self.diary(tag, page.as_deref()).await,
+            // 登录码只能私聊取：群聊里直接回提示，不必先去查身份
+            Command::Login if matches!(message.chat, Chat::Group { .. }) => {
+                return vec![Reply::text("登录码要私聊获取：请单聊我发「登录」~")];
+            }
             Command::ExamUnavailable => {
                 return vec![Reply::text("考试功能未随数据迁移，暂不可用~")];
             }
@@ -74,11 +78,29 @@ impl Handler {
             "解析到发送者身份"
         );
 
+        // 私聊「登录」：只要身份，不占用用户 token，也不受设备锁限制
+        if matches!(command, Command::Login) {
+            return self.login(session.account_id).await;
+        }
+
         let Some(token) = session.token.clone() else {
             return self.fail(BackendError::Unauthorized);
         };
 
         self.execute(&command, &token, &message.qq).await
+    }
+
+    /// 私聊「登录」：为该身份生成网站登录码（6 位，5 分钟有效）
+    async fn login(&self, account_id: Option<i64>) -> Vec<Reply> {
+        let Some(account_id) = account_id else {
+            return self.fail(BackendError::Unauthorized);
+        };
+        match self.backend.login_code(account_id).await {
+            Ok((code, ttl)) => vec![Reply::text(format!(
+                "登录码：{code}\n{ttl} 分钟内有效，请到网站登录页填写（不区分大小写）。"
+            ))],
+            Err(err) => self.fail(err),
+        }
     }
 
     /// 指令图片：机器人本地生成 PNG，二进制直传；生成失败才回退文字菜单
@@ -124,6 +146,7 @@ impl Handler {
             Command::Menu
             | Command::ClanInfo { .. }
             | Command::Diary { .. }
+            | Command::Login
             | Command::ExamUnavailable => Vec::new(),
 
             Command::Register { tag, opponent } => {

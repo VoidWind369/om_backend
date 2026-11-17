@@ -37,21 +37,38 @@
       <form class="gate__form" id="gateForm" novalidate>
         <div class="gate__form-head">
           <h2 class="gate__form-title">接入身份</h2>
-          <p class="hint">QQ 机器人是主要使用入口；浏览器管理端在身份直登接入前，先用身份号进入。</p>
+          <p class="hint">填身份号，再填 QQ 机器人发给你的登录码。</p>
         </div>
 
         <div class="field">
-          <label class="field__label" for="gateOpenid">身份号 / 部落标签</label>
+          <label class="field__label" for="gateOpenid">身份号</label>
           <input
             class="input input--mono"
             id="gateOpenid"
             name="openid"
+            inputmode="numeric"
             autocomplete="username"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="1202"
+          />
+          <p class="hint">不记得身份号？在 QQ 机器人发送「我的身份」查看。</p>
+        </div>
+
+        <div class="field">
+          <label class="field__label" for="gateCode">登录码</label>
+          <input
+            class="input input--mono"
+            id="gateCode"
+            name="code"
+            inputmode="text"
+            autocomplete="one-time-code"
             autocapitalize="characters"
             spellcheck="false"
-            placeholder="1202 或 #2Y0LUYQ8"
+            maxlength="6"
+            placeholder="6 位登录码"
           />
-          <p class="hint">填标签会取该部落的第一个联络员身份。</p>
+          <p class="hint">私聊 QQ 机器人发送「登录」获取，5 分钟内有效，不区分大小写。</p>
         </div>
 
         <button class="btn btn--primary btn--block" type="submit" id="gateSubmit">进入作战台</button>
@@ -77,9 +94,8 @@
           </div>
         </details>
 
-        <p class="gate__note gate__note--warn">
-          测试阶段：填身份号直接进入，尚未接入微信网页授权，也没有二次校验。
-          请勿把本页地址公开到联盟之外。
+        <p class="gate__note">
+          登录码一次有效。若提示已过期，回到 QQ 私聊机器人再发一次「登录」即可。
         </p>
       </form>
     </section>

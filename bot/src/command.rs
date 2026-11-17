@@ -26,6 +26,8 @@ pub enum Command {
         page: Option<String>,
     },
     Me,
+    /// 私聊取网站登录码（6 位验证码），群聊里会提示改私聊
+    Login,
     /// 按身份号查该身份号绑定的部落，排版与「我的身份」完全一致
     QueryIdentity {
         id: String,
@@ -153,6 +155,11 @@ pub fn parse(raw: &str) -> Command {
     // 顺序与旧实现严格一致，避免「对战#」被「部落对战#」之外的规则抢先命中
     if compact.contains("指令") {
         return Command::Menu;
+    }
+
+    // 网站登录码：只认整条「登录」（或「登录码」），避免和别的指令抢关键字
+    if compact == "登录" || compact == "登录码" {
+        return Command::Login;
     }
 
     if compact.contains("部落对战#") || compact.contains("对战#") {
@@ -482,6 +489,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("部落对战#我方标签#对手标签", "登记本轮对战"),
     ("查询部落#部落标签", "查部落积分、联盟、联络员"),
     ("查询日记#部落标签#页码", "查对战日记图片"),
+    ("登录", "私聊获取网站登录码"),
     ("我的身份", "查绑定身份与名下部落"),
     ("查询身份#身份号", "查该身份号绑定的部落"),
     ("查权限编号", "列出后台权限编号"),
@@ -554,6 +562,16 @@ mod tests {
         assert!(matches!(parse("查询身份#"), Command::Invalid { .. }));
         // 不能抢走「我的身份」
         assert_eq!(parse("我的身份"), Command::Me);
+    }
+
+    #[test]
+    fn parses_login_only_on_exact_word() {
+        assert_eq!(parse("登录"), Command::Login);
+        assert_eq!(parse(" 登录码 "), Command::Login);
+        // 只认整条「登录」，不能被更长的话抢走，也不该抢别的指令
+        assert_eq!(parse("登录一下给个码"), Command::Unknown);
+        assert_eq!(parse("我的身份"), Command::Me);
+        assert_eq!(parse("指令"), Command::Menu);
     }
 
     #[test]

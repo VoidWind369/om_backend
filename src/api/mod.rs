@@ -9,6 +9,7 @@ pub mod admins;
 pub mod bot;
 pub mod clans;
 pub mod dev;
+pub mod login;
 pub mod misc;
 pub mod records;
 pub mod rounds;
@@ -80,6 +81,12 @@ fn api_routes() -> Router<SharedState> {
     );
 
     // ---------------- 身份 / 登录 ----------------
+    // 网站登录门：身份号 + 登录码（验证码）。登录码由 QQ 私聊机器人发送「登录」生成。
+    let router = both(
+        router,
+        "/login",
+        axum::routing::get(login::web_login).post(login::web_login),
+    );
     // 测试阶段的身份直登：DEV_LOGIN=1 时任何人可凭身份号换 token。
     // OAuth 接上后由 /auth/* 取代，并把 DEV_LOGIN 关回 0。
     let router = both(
@@ -160,6 +167,12 @@ fn api_routes() -> Router<SharedState> {
     let router = both(router, "/bot/session", axum::routing::get(bot::session));
     let router = both(router, "/bot/clan", axum::routing::get(bot::clan));
     let router = both(router, "/bot/record", axum::routing::get(bot::record));
+    // 私聊「登录」取网站登录码
+    let router = both(
+        router,
+        "/bot/login-code",
+        axum::routing::get(login::issue_code).post(login::issue_code),
+    );
 
     router
 }
