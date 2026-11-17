@@ -109,8 +109,9 @@ pub enum Command {
     Invalid {
         hint: &'static str,
     },
-    /// 考试模块未随数据迁移，明确告知而不是装作不认识
-    ExamUnavailable,
+    /// 不是任何一条已实现的指令。机器人对它**不回复**，
+    /// 也不去后端换登录态（否则闲聊会白跑一次 /bot/session，
+    /// AUTO_CREATE_ACCOUNT 开启时还会给无关消息建号）。
     Unknown,
 }
 
@@ -298,7 +299,7 @@ pub fn parse(raw: &str) -> Command {
         return Command::OpenBattle;
     }
 
-    // 旧版只在单聊里认这条，群聊发出来会落到「我还不会这个指令」。
+    // 旧版只在单聊里认这条，群聊发出来会被当成不存在的指令。
     // 这里放开：纯查询指令，群里也该能用。
     if compact.contains("开战时间") {
         return Command::BattleTime;
@@ -475,11 +476,9 @@ pub fn parse(raw: &str) -> Command {
         };
     }
 
-    // 考试相关：题库（app_question/app_answers/app_examinerecord）在数据迁移时
-    // 明确跳过，新库没有对应表，因此这些指令没有可用的数据源。
-    if compact.contains("开始考试") || compact.starts_with("我选") {
-        return Command::ExamUnavailable;
-    }
+    // 考试相关（开始考试 / 我选N）：考试模块未随数据迁移，新库没有题库表，
+    // 也没有对应的后端接口——这条指令在当前系统里并不存在。
+    // 按「不存在的指令不回复」的规则，它们落到下面的 Unknown，静默处理。
 
     Command::Unknown
 }
@@ -558,7 +557,7 @@ mod tests {
             parse("查询身份号#5525"),
             Command::QueryIdentity { id: "5525".into() }
         );
-        // 不带身份号给用法提示，不能落到「我还不会这个指令」
+        // 不带身份号给用法提示，不能落到「不存在的指令」被静默掉
         assert!(matches!(parse("查询身份#"), Command::Invalid { .. }));
         // 不能抢走「我的身份」
         assert_eq!(parse("我的身份"), Command::Me);
@@ -671,10 +670,20 @@ mod tests {
         assert_eq!(parse("你好"), Command::Unknown);
     }
 
+    /// 考试模块未迁移，「开始考试 / 我选N」在当前系统里并不存在，
+    /// 应当落到 Unknown（静默不回复），而不是回一句「暂不可用」。
     #[test]
-    fn exam_commands_report_unavailable() {
-        assert_eq!(parse("开始考试"), Command::ExamUnavailable);
-        assert_eq!(parse("开始考试#123"), Command::ExamUnavailable);
-        assert_eq!(parse("我选2"), Command::ExamUnavailable);
+    fn exam_commands_are_absent() {
+        assert_eq!(parse("开始考试"), Command::Unknown);
+        assert_eq!(parse("开始考试#123"), Command::Unknown);
+        assert_eq!(parse("我选2"), Command::Unknown);
+    }
+
+    /// 旧机器人的「绑定小程序# / 解绑小程序」随微信小程序渠道一起下线，
+    /// 在当前系统里同样不存在，静默处理。
+    #[test]
+    fn removed_miniprogram_commands_are_absent() {
+        assert_eq!(parse("绑定小程序#abc"), Command::Unknown);
+        assert_eq!(parse("解绑小程序"), Command::Unknown);
     }
 }

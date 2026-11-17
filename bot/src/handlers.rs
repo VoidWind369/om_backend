@@ -44,7 +44,20 @@ impl Handler {
 
         let command = command::parse(&message.content);
 
-        // 不需要登录态的几类：看菜单、查部落、日记、考试提示
+        // 不存在的指令：既不回复，也不去后端换登录态。
+        // 群里的一句闲聊不该收到「我还不会这个指令」；未注册的 QQ 更不该
+        // 因为闲话先收到「这个 QQ 还没有账号」的建号提示——那等于对
+        // 一条不存在的指令回了两次消息。
+        if is_absent_command(&command) {
+            tracing::debug!(
+                qq = %message.qq,
+                content = %message.content,
+                "不是已知指令，忽略"
+            );
+            return Vec::new();
+        }
+
+        // 不需要登录态的几类：看菜单、查部落、日记、登录码提示
         match &command {
             Command::Menu => return self.menu(),
             Command::ClanInfo { tag } => {
@@ -58,9 +71,6 @@ impl Handler {
             // 登录码只能私聊取：群聊里直接回提示，不必先去查身份
             Command::Login if matches!(message.chat, Chat::Group { .. }) => {
                 return vec![Reply::text("登录码要私聊获取：请单聊我发「登录」~")];
-            }
-            Command::ExamUnavailable => {
-                return vec![Reply::text("考试功能未随数据迁移，暂不可用~")];
             }
             _ => {}
         }
@@ -143,11 +153,9 @@ impl Handler {
 
     async fn execute(&self, command: &Command, token: &str, qq: &str) -> Vec<Reply> {
         match command {
-            Command::Menu
-            | Command::ClanInfo { .. }
-            | Command::Diary { .. }
-            | Command::Login
-            | Command::ExamUnavailable => Vec::new(),
+            Command::Menu | Command::ClanInfo { .. } | Command::Diary { .. } | Command::Login => {
+                Vec::new()
+            }
 
             Command::Register { tag, opponent } => {
                 self.register(token, tag, opponent.as_deref()).await
@@ -620,7 +628,8 @@ impl Handler {
             }
 
             Command::Invalid { hint } => vec![Reply::text(*hint)],
-            Command::Unknown => vec![Reply::text("我还不会这个指令，请检查指令~")],
+            // 不存在的指令不回复。handle() 已在进后端前拦掉，这里兜底防漏。
+            Command::Unknown => Vec::new(),
         }
     }
 
@@ -806,6 +815,15 @@ impl Handler {
     }
 }
 
+/// 这条消息是不是「不存在的指令」。
+///
+/// 判定依据：解析结果是 `Unknown`，即没有命中任何一条已实现的指令。
+/// 这类消息一律不回复，也不去后端换登录态——避免群里的闲聊把机器人叫醒，
+/// 也避免 `AUTO_CREATE_ACCOUNT=1` 时给无关消息建号。
+fn is_absent_command(command: &Command) -> bool {
+    matches!(command, Command::Unknown)
+}
+
 /// 把 `[1,2,3]` 渲染成 `[1, 2, 3]`，与旧 Python `str(list)` 的观感一致
 fn render_power_list(value: &Value, pointer: &str) -> String {
     match value.pointer(pointer) {
@@ -841,6 +859,64 @@ fn hour_of(starts_at: &str) -> u32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// 构造一个指向不可达地址的 Handler：
+    /// 只要真去调后端，就一定会拿到错误回复。
+    fn handler_touching_unreachable_backend() -> Handler {
+        Handler::new(
+            Api::new("test-app", "test-secret"),
+            Backend::new("http://127.0.0.1:1", "test-key", 5),
+            Arc::new(Config {
+                qq_app_id: "test-app".into(),
+                qq_app_secret: "test-secret".into(),
+                qq_intents: 0,
+                backend_base: "http://127.0.0.1:1".into(),
+                bot_key: "test-key".into(),
+                backend_timeout_secs: 5,
+                allowed_qq: Vec::new(),
+                test_tag: None,
+                max_concurrency: 1,
+            }),
+        )
+    }
+
+    fn message(content: &str) -> IncomingMessage {
+        IncomingMessage {
+            chat: Chat::C2c {
+                open_id: "u1".into(),
+            },
+            msg_id: "m1".into(),
+            qq: "u1".into(),
+            content: content.into(),
+        }
+    }
+
+    /// 不存在的指令：不回复，也不去后端换登录态。
+    /// 用不可达的后端地址证明——若真去调了后端，必然会拿到一条错误回复。
+    #[tokio::test]
+    async fn absent_command_is_silent_and_skips_backend() {
+        let handler = handler_touching_unreachable_backend();
+
+        for content in ["你好", "在吗", "开始考试", "我选2", "绑定小程序#abc"] {
+            let replies = handler.handle(&message(content)).await;
+            assert!(
+                replies.is_empty(),
+                "不存在的指令「{content}」不该有回复，却回了 {replies:?}"
+            );
+        }
+    }
+
+    /// 对照组：存在的指令确实会去后端（这里后端不可达，故会拿到一条错误回复）。
+    /// 说明上面的「静默」是拦在登录态查询之前，而不是恰好没报错。
+    #[tokio::test]
+    async fn existing_command_still_reaches_backend() {
+        let handler = handler_touching_unreachable_backend();
+        let replies = handler.handle(&message("我的身份")).await;
+        assert!(
+            !replies.is_empty(),
+            "存在的指令应走到后端，不该被当成不存在的指令拦掉"
+        );
+    }
 
     /// 部落名独占一行完整显示；第二行只放纯值，不带任何字段名，也不截断
     #[test]

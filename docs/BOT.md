@@ -83,7 +83,7 @@ om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
 | `联盟转移#标签#联盟号` | `PUT union/change/` | `PUT /union/change` | 用户 token |
 | `平衡积分#变动#临界` | `PUT all/score/update/` | `PUT /all/score/update` | 用户 token |
 | `开战时间` | `GET time/`（仅单聊） | `GET /time` | 用户 token |
-| `开始考试` / `开始考试#` / `我选N` | `GET examine/user/` + Redis | **未迁移**，回「考试功能未随数据迁移，暂不可用~」 | — |
+| `开始考试` / `开始考试#` / `我选N` | `GET examine/user/` + Redis | **未迁移**，指令不存在，静默不回复 | — |
 
 ## 五、与旧版的行为差异
 
@@ -97,6 +97,7 @@ om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
 6. **移除写死的开发环境判断**。旧代码有 `if base_file_path == "D:\Python\qqbot"` 只允许特定 openid，现改为 `BOT_ALLOWED_QQ` 白名单。
 7. **外部图片地址可配置**。旧代码写死 `119.91.53.206:8005` 与 `:20021`；现在菜单图/引导图支持 URL 或本地文件（本地文件走 base64 上传，不依赖公网图床），日记图支持 `{tag}`/`{page}` 模板，未配置时给明确提示。
 8. **`查询部落` 不再输出 `QQ：未绑定` 的假信息**，也不再暴露 QQ 号（该指令是公开查询，群里任何人都能发）。
+9. **不存在的指令不回复**。旧代码末尾有一句 `我还不会这个指令，请检查指令~`，群里的闲聊也会触发；现在解析结果为「未知指令」时直接静默，且在换登录态**之前**就拦掉——否则未注册的 QQ 会先收到「这个 QQ 还没有账号」的建号提示，等于对一条不存在的指令回了两次消息。同理，已下线的 `开始考试` / `我选N` / `绑定小程序#` / `解绑小程序` 也一并静默。
 
 ### 保留的旧行为
 
@@ -106,7 +107,7 @@ om_qqbot ──(x-bot-key: BOT_API_KEY)──▶ GET /bot/session?qq=<openid>
 
 ### 未迁移：考试模块
 
-`docs/migration.md` 写明数据迁移时跳过了 `app_questionchecked`、`app_answers`、`app_examinerecord`，新库（PostgreSQL `om`）里也确实没有对应表。没有题库就没有可判分的试卷，因此这三条指令不去伪造结果，直接回明确的不可用提示。若日后要恢复，需要：迁移三张表 → 在 `src/api` 下补 `/examine/user` 与判分接口 → 机器人侧加回 `开始考试` 分支。
+`docs/migration.md` 写明数据迁移时跳过了 `app_questionchecked`、`app_answers`、`app_examinerecord`，新库（PostgreSQL `om`）里也确实没有对应表。没有题库就没有可判分的试卷，因此这三条指令在当前系统里**并不存在**，按「不存在的指令不回复」的规则静默处理，不伪造结果也不回话术。若日后要恢复，需要：迁移三张表 → 在 `src/api` 下补 `/examine/user` 与判分接口 → 机器人侧加回 `开始考试` 分支。
 
 ## 六、部署
 
