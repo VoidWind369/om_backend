@@ -61,8 +61,9 @@ impl Handler {
         match &command {
             Command::Menu => return self.menu(),
             Command::ClanInfo { tag } => {
+                let is_group = matches!(message.chat, Chat::Group { .. });
                 return match self.backend.clan(tag).await {
-                    Ok(data) => vec![Reply::text(self.render_clan(&data))],
+                    Ok(data) => vec![Reply::text(self.render_clan(&data, is_group))],
                     Err(err) => self.fail(err),
                 };
             }
@@ -743,7 +744,7 @@ impl Handler {
         out
     }
 
-    fn render_clan(&self, data: &Value) -> String {
+    fn render_clan(&self, data: &Value, is_group: bool) -> String {
         let mut out = String::from("## 部落信息\n\n");
         out.push_str(&format!("**部落标签**：{}\n", piece(data, "/tag")));
         out.push_str(&format!("**部落名字**：{}\n", piece(data, "/name")));
@@ -753,20 +754,34 @@ impl Handler {
         out.push_str(&format!("**部落状态**：{}\n", piece(data, "/state")));
         out.push_str(&format!("**加盟时间**：{}\n", piece(data, "/create_time")));
 
-        let mut ids = String::from("|");
-        for item in data
+        // 身份号：每个都做成可点击文字链，点一下即查该身份号绑定的部落
+        let ids = data
             .get("openid_set")
             .and_then(Value::as_array)
             .cloned()
-            .unwrap_or_default()
-        {
-            ids.push_str(&piece(&item, "/id"));
-            ids.push('|');
+            .unwrap_or_default();
+        if ids.is_empty() {
+            out.push_str("**身份号**：未绑定\n");
+        } else {
+            let links: Vec<String> = ids
+                .iter()
+                .map(|item| {
+                    let id = piece(item, "/id");
+                    if id.is_empty() {
+                        String::new()
+                    } else {
+                        // show 就是身份号本身，点击发「查询身份#身份号」
+                        cmd_link(&format!("查询身份#{id}"), &id, is_group)
+                    }
+                })
+                .filter(|link| !link.is_empty())
+                .collect();
+            if links.is_empty() {
+                out.push_str("**身份号**：未绑定\n");
+            } else {
+                out.push_str(&format!("**身份号**：{}\n", links.join(" | ")));
+            }
         }
-        out.push_str(&format!(
-            "**身份号**：{}\n",
-            if ids == "|" { "未绑定".to_string() } else { ids }
-        ));
 
         out
     }
@@ -1212,6 +1227,78 @@ mod tests {
         );
     }
 
+    /// 部落信息里的身份号本身是可点的，点击发「查询身份#身份号」
+    #[test]
+    fn clan_identity_links_to_identity_query() {
+        let data = json!({
+            "tag": "#200RGYQ",
+            "name": "海王星",
+            "score": 0,
+            "partner_score": -1,
+            "union": "黑白不战",
+            "state": "正常",
+            "create_time": "2023-04-12",
+            "openid_set": [{ "id": 1042, "name": "0盟 1042 伊甸园" }]
+        });
+        let out = handler_touching_unreachable_backend().render_clan(&data, false);
+        // 身份号是文字链，不是纯文本
+        assert!(
+            out.contains("<qqbot-cmd-enter text=\"查询身份%231042\" show=\"1042\" />"),
+            "身份号应为可点文字链，实际：{out}"
+        );
+        // 点击后发出的指令必须能被解析成「查询身份」
+        assert_eq!(
+            crate::command::parse("查询身份#1042"),
+            Command::QueryIdentity {
+                id: "1042".into(),
+                page: None
+            }
+        );
+        // 其余字段不受影响
+        assert!(out.contains("**部落标签**：#200RGYQ"));
+        assert!(out.contains("**部落名字**：海王星"));
+    }
+
+    /// 一个部落绑了多个身份号时，每个都是独立可点的链接
+    #[test]
+    fn clan_with_multiple_identities_links_each() {
+        let data = json!({
+            "tag": "#ABC",
+            "name": "多身份",
+            "openid_set": [{ "id": 1042 }, { "id": 1053 }]
+        });
+        let out = handler_touching_unreachable_backend().render_clan(&data, false);
+        assert!(out.contains("show=\"1042\""));
+        assert!(out.contains("show=\"1053\""));
+        assert_eq!(
+            out.matches("qqbot-cmd-enter").count(),
+            2,
+            "两个身份号各一个链接"
+        );
+    }
+
+    /// 没有绑定身份号时写「未绑定」，不产生链接
+    #[test]
+    fn clan_without_identity_has_no_link() {
+        let data = json!({ "tag": "#ABC", "name": "无主", "openid_set": [] });
+        let out = handler_touching_unreachable_backend().render_clan(&data, false);
+        assert!(out.contains("**身份号**：未绑定"));
+        assert!(!out.contains("qqbot-cmd-enter"), "没有身份号就不该有链接");
+
+        let missing = json!({ "tag": "#ABC", "name": "无主" });
+        let out2 = handler_touching_unreachable_backend().render_clan(&missing, false);
+        assert!(out2.contains("**身份号**：未绑定"));
+    }
+
+    /// 群聊里身份号链接要用 cmd-input（enter 仅单聊可用）
+    #[test]
+    fn clan_identity_link_uses_cmd_input_in_group() {
+        let data = json!({ "tag": "#ABC", "name": "X", "openid_set": [{ "id": 1042 }] });
+        let group = handler_touching_unreachable_backend().render_clan(&data, true);
+        assert!(group.contains("qqbot-cmd-input"));
+        assert!(!group.contains("qqbot-cmd-enter"));
+    }
+
     /// 按钮点出来的指令必须能被解析成「查询部落」，标签由 parse 补 #
     #[test]
     fn register_buttons_dispatch_to_clan_query() {
@@ -1237,5 +1324,3 @@ mod tests {
         assert_eq!(Handler::register_buttons(&no_opponent).len(), 1);
     }
 }
-
-
