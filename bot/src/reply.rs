@@ -137,6 +137,43 @@ impl Reply {
     }
 }
 
+/// 生成 QQ markdown「文字链」：嵌在正文里的可点击蓝字，点击即发 `command`。
+///
+/// 与底部 keyboard 按钮不同，文字链可以出现在正文任意位置（例如部落列表每一行），
+/// 且不受「每行 5 个、最多 5 行、合计 25 个」的数量限制。
+/// - 单聊用 `qqbot-cmd-enter`：点击直接发送指令；
+/// - 群聊不支持 enter，用 `qqbot-cmd-input`：点击把指令填入输入框，用户再发。
+///
+/// `text` 里的特殊字符必须 urlencode：`#` 要转成 `%23`，否则会被 markdown 当标题；
+/// `&`、`"` 等也要转义。中文按官方示例在属性值里可直接写，原样保留，
+/// 避免客户端不解码时把指令发成乱码。`show` 是显示的蓝字标签。
+pub fn cmd_link(command: &str, show: &str, is_group: bool) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut encoded = String::with_capacity(command.len());
+    for ch in command.chars() {
+        let keep = ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~');
+        if keep {
+            encoded.push(ch);
+        } else {
+            // 非 ASCII 字符（中文）原样保留；ASCII 特殊字符做百分号编码
+            if ch.is_ascii() {
+                let byte = ch as u8;
+                encoded.push('%');
+                encoded.push(HEX[(byte >> 4) as usize] as char);
+                encoded.push(HEX[(byte & 0x0F) as usize] as char);
+            } else {
+                encoded.push(ch);
+            }
+        }
+    }
+    let tag = if is_group {
+        "qqbot-cmd-input"
+    } else {
+        "qqbot-cmd-enter"
+    };
+    format!("<{tag} text=\"{encoded}\" show=\"{show}\" />")
+}
+
 /// 在渲染完成的文本末尾追加测试标识（独立一行）。
 /// 正文排版一个字符都不动；`tag` 为 None 时原样返回。
 pub fn with_test_tag(rendered: String, tag: Option<&str>) -> String {
@@ -205,6 +242,26 @@ mod tests {
         let group = reply.keyboard(true).unwrap();
         let group_buttons = &group["content"]["rows"][0]["buttons"][0];
         assert!(group_buttons["action"].get("enter").is_none(), "群聊不能带 enter");
+    }
+
+    #[test]
+    fn cmd_link_encodes_command_and_picks_tag_by_chat() {
+        let single = cmd_link("查询部落#8VYJ08JR", "查询", false);
+        assert_eq!(
+            single,
+            "<qqbot-cmd-enter text=\"查询部落%238VYJ08JR\" show=\"查询\" />"
+        );
+        let group = cmd_link("查询部落#8VYJ08JR", "查询", true);
+        assert_eq!(
+            group,
+            "<qqbot-cmd-input text=\"查询部落%238VYJ08JR\" show=\"查询\" />"
+        );
+        // # 编码成 %23；中文原样保留，字母数字与 -_.~ 保持原样
+        let page = cmd_link("查询身份#1042#2", "下一页", false);
+        assert_eq!(
+            page,
+            "<qqbot-cmd-enter text=\"查询身份%231042%232\" show=\"下一页\" />"
+        );
     }
 
     #[test]
