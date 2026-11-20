@@ -25,12 +25,16 @@ pub enum Command {
         tag: String,
         page: Option<String>,
     },
-    Me,
+    /// 「我的身份」/「我的部落」，page 从 1 起；None 表示指令没带页码，默认第一页
+    Me {
+        page: Option<usize>,
+    },
     /// 私聊取网站登录码（6 位验证码），群聊里会提示改私聊
     Login,
-    /// 按身份号查该身份号绑定的部落，排版与「我的身份」完全一致
+    /// 按身份号查该身份号绑定的部落，page 从 1 起；None 表示默认第一页
     QueryIdentity {
         id: String,
+        page: Option<usize>,
     },
     Permissions,
     AddClan {
@@ -140,6 +144,16 @@ fn tag_of(parts: &[&str], index: usize) -> String {
     format!("#{}", parts[index].trim())
 }
 
+/// 取 `#页码`，只接受正整数；缺省或非法一律 None（调用方默认第一页）。
+fn page_of(parts: &[&str], index: usize) -> Option<usize> {
+    parts
+        .get(index)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|page| *page > 0)
+}
+
 /// 从保留空白的原串里取第 index 段
 fn text_part(raw: &str, index: usize) -> Option<String> {
     readable(raw)
@@ -205,7 +219,10 @@ pub fn parse(raw: &str) -> Command {
     }
 
     if compact.contains("我的身份") || compact.contains("我的部落") {
-        return Command::Me;
+        // 「我的身份#2」翻页；没有页码就是第一页
+        return Command::Me {
+            page: page_of(&p, 1),
+        };
     }
 
     if compact.contains("查询身份#")
@@ -218,8 +235,10 @@ pub fn parse(raw: &str) -> Command {
                 hint: "指令格式：查询身份#身份号",
             };
         };
+        // 「查询身份#1042#2」翻页；id 在第 1 段，页码在第 2 段
         return Command::QueryIdentity {
             id: id.to_string(),
+            page: page_of(&p, 2),
         };
     }
 
@@ -546,21 +565,49 @@ mod tests {
     fn parses_identity_query_by_account_id() {
         assert_eq!(
             parse("查询身份#5525"),
-            Command::QueryIdentity { id: "5525".into() }
+            Command::QueryIdentity {
+                id: "5525".into(),
+                page: None
+            }
         );
         // 短别名与全角分隔符、空格都要能识别
         assert_eq!(
             parse(" 查身份井 5525 "),
-            Command::QueryIdentity { id: "5525".into() }
+            Command::QueryIdentity {
+                id: "5525".into(),
+                page: None
+            }
         );
         assert_eq!(
             parse("查询身份号#5525"),
-            Command::QueryIdentity { id: "5525".into() }
+            Command::QueryIdentity {
+                id: "5525".into(),
+                page: None
+            }
+        );
+        // 带页码翻页
+        assert_eq!(
+            parse("查询身份#5525#2"),
+            Command::QueryIdentity {
+                id: "5525".into(),
+                page: Some(2)
+            }
         );
         // 不带身份号给用法提示，不能落到「不存在的指令」被静默掉
         assert!(matches!(parse("查询身份#"), Command::Invalid { .. }));
         // 不能抢走「我的身份」
-        assert_eq!(parse("我的身份"), Command::Me);
+        assert_eq!(parse("我的身份"), Command::Me { page: None });
+    }
+
+    #[test]
+    fn parses_page_number_for_identity_lists() {
+        // 我的身份翻页
+        assert_eq!(parse("我的身份#2"), Command::Me { page: Some(2) });
+        assert_eq!(parse("我的部落#5"), Command::Me { page: Some(5) });
+        // 非法页码一律当第一页
+        assert_eq!(parse("我的身份#0"), Command::Me { page: None });
+        assert_eq!(parse("我的身份#abc"), Command::Me { page: None });
+        assert_eq!(parse("查询身份#5525#0"), Command::QueryIdentity { id: "5525".into(), page: None });
     }
 
     #[test]
@@ -569,7 +616,7 @@ mod tests {
         assert_eq!(parse(" 登录码 "), Command::Login);
         // 只认整条「登录」，不能被更长的话抢走，也不该抢别的指令
         assert_eq!(parse("登录一下给个码"), Command::Unknown);
-        assert_eq!(parse("我的身份"), Command::Me);
+        assert_eq!(parse("我的身份"), Command::Me { page: None });
         assert_eq!(parse("指令"), Command::Menu);
     }
 

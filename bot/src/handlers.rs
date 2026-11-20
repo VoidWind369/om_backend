@@ -161,7 +161,7 @@ impl Handler {
                 self.register(token, tag, opponent.as_deref()).await
             }
 
-            Command::Me => {
+            Command::Me { page } => {
                 let data = match self
                     .backend
                     .get("qq/one", token, &[("qq", qq.to_string())])
@@ -170,10 +170,12 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::text(Self::render_me(&data))]
+                // 「我的身份」抬头写身份号本身；翻页指令前缀是「我的身份#N」
+                let (content, buttons) = Self::render_me(&data, MeTitle::Mine, *page, "我的身份");
+                vec![Reply::with_buttons(content, buttons)]
             }
 
-            Command::QueryIdentity { id } => {
+            Command::QueryIdentity { id, page } => {
                 let data = match self
                     .backend
                     .get("qq/one", token, &[("id", id.clone())])
@@ -182,7 +184,10 @@ impl Handler {
                     Ok(data) => data,
                     Err(err) => return self.fail(err),
                 };
-                vec![Reply::text(Self::render_me(&data))]
+                // 「查询身份」抬头写「xxxx的部落」；翻页指令前缀是「查询身份#id#N」
+                let prefix = format!("查询身份#{id}");
+                let (content, buttons) = Self::render_me(&data, MeTitle::Of(id.clone()), *page, &prefix);
+                vec![Reply::with_buttons(content, buttons)]
             }
 
             Command::Permissions => {
@@ -764,11 +769,29 @@ impl Handler {
         out
     }
 
-    fn render_me(data: &Value) -> String {
-        // 抬头统一用身份号本身，如「1042的部落」；身份号为空时退回「我的部落」
+    /// 渲染身份对应的部落列表，并返回当前页每个部落的「查询」按钮 + 翻页按钮。
+    ///
+    /// 两条指令抬头不同：我的身份 → `## 身份号：xxxx`；查询身份号 → `## xxxx的部落`。
+    /// 每页 20 个部落：QQ keyboard 每行最多 5 个按钮、最多 5 行，留 1 行放翻页按钮。
+    fn render_me(
+        data: &Value,
+        title: MeTitle,
+        page: Option<usize>,
+        page_cmd_prefix: &str,
+    ) -> (String, Vec<Button>) {
+        const PAGE_SIZE: usize = 20;
+
         let id = piece(data, "/openid/id");
-        let who = if id.is_empty() { "我".to_string() } else { id };
-        let mut out = format!("## {who}的部落");
+        let mut out = match &title {
+            MeTitle::Mine => format!(
+                "## 身份号：{}",
+                if id.is_empty() { "未绑定" } else { &id }
+            ),
+            MeTitle::Of(query_id) => format!(
+                "## {}的部落",
+                if query_id.is_empty() { "我" } else { query_id }
+            ),
+        };
 
         let users = data
             .pointer("/openid/user")
@@ -778,10 +801,16 @@ impl Handler {
 
         if users.is_empty() {
             out.push_str("\n\n该身份号没有绑定部落，请联系管理绑定~");
-            return out;
+            return (out, Vec::new());
         }
 
-        for item in &users {
+        let total_pages = (users.len() + PAGE_SIZE - 1) / PAGE_SIZE;
+        let current = page.unwrap_or(1).clamp(1, total_pages);
+        let start = (current - 1) * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(users.len());
+
+        let mut buttons = Vec::new();
+        for item in &users[start..end] {
             out.push_str("\n\n***\n\n");
             // 行首 # 会被 QQ markdown 当成标题（大字体），加反斜杠转义，
             // 渲染结果仍是 #8VYJ08JR，不换行、不省略、内容不变
@@ -809,10 +838,38 @@ impl Handler {
                     result
                 ));
             }
+
+            let tag = piece(item, "/tag").trim_start_matches('#').to_string();
+            if !tag.is_empty() {
+                buttons.push(Button::new("查询", format!("查询部落#{tag}")));
+            }
         }
 
-        out
+        if total_pages > 1 {
+            out.push_str(&format!("\n\n第 {current} / {total_pages} 页"));
+            if current > 1 {
+                buttons.push(Button::new(
+                    "上一页",
+                    format!("{page_cmd_prefix}#{}", current - 1),
+                ));
+            }
+            if current < total_pages {
+                buttons.push(Button::new(
+                    "下一页",
+                    format!("{page_cmd_prefix}#{}", current + 1),
+                ));
+            }
+        }
+
+        (out, buttons)
     }
+}
+
+/// 「我的身份」两种抬头：查自己的写「身份号：xxxx」，按身份号查的写「xxxx的部落」。
+#[derive(Debug, Clone, PartialEq)]
+enum MeTitle {
+    Mine,
+    Of(String),
 }
 
 /// 这条消息是不是「不存在的指令」。
@@ -935,8 +992,12 @@ mod tests {
             }
         });
 
-        let out = Handler::render_me(&data);
+        let (out, buttons) = Handler::render_me(&data, MeTitle::Mine, None, "我的身份");
+        assert_eq!(out.lines().next().unwrap(), "## 身份号：5525");
         assert!(out.contains(long_name), "部落名被省略或截断");
+        assert_eq!(buttons.len(), 1, "每个部落一个「查询」按钮");
+        assert_eq!(buttons[0].label, "查询");
+        assert_eq!(buttons[0].command, "查询部落#8VYJ08JR");
         assert!(out.contains(&format!("**{long_name}**")), "部落名未独占整行");
 
         let lines: Vec<&str> = out.lines().collect();
@@ -952,7 +1013,7 @@ mod tests {
     }
 
     /// 「查询身份#身份号」走的是 /qq/one?id=，返回结构与「我的身份」相同，
-    /// 因此必须复用 render_me，排版一字不差。
+    /// 部落行排版复用 render_me，但抬头与「我的身份」不同。
     #[test]
     fn identity_query_reuses_me_layout() {
         let data = json!({
@@ -967,18 +1028,87 @@ mod tests {
                 }]
             }
         });
-        let out = Handler::render_me(&data);
-        // 抬头统一为「xxxx的部落」，不再写「我的身份」和身份号那行
+        let (out, buttons) = Handler::render_me(&data, MeTitle::Of("1042".into()), None, "查询身份#1042");
+        // 「查询身份号」抬头是「xxxx的部落」；「我的身份」抬头则是「身份号：xxxx」
         assert_eq!(out.lines().next().unwrap(), "## 1042的部落");
         assert!(!out.contains("我的身份"), "抬头不应再写「我的身份」");
         assert!(!out.contains("**身份号**"), "身份号那行应已删除");
         assert!(out.contains("**海王星**\n\\#200RGYQ | 正常 | 黑白不战"));
         assert!(!out.contains("标签：") && !out.contains("状态：") && !out.contains("联盟："));
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].command, "查询部落#200RGYQ");
         // 解析出的指令确实携带这个身份号
         assert_eq!(
             crate::command::parse("查询身份#1042"),
-            Command::QueryIdentity { id: "1042".into() }
+            Command::QueryIdentity {
+                id: "1042".into(),
+                page: None
+            }
         );
+    }
+
+    /// 两条指令抬头必须区分：我的身份 = 身份号：xxxx；查询身份号 = xxxx的部落
+    #[test]
+    fn me_titles_differ_between_self_and_query() {
+        let data = json!({
+            "openid": {
+                "id": 1042,
+                "user": [{ "name": "海王星", "tag": "#200RGYQ", "state": "正常", "union": "黑白不战" }]
+            }
+        });
+        let (mine, _) = Handler::render_me(&data, MeTitle::Mine, None, "我的身份");
+        assert_eq!(mine.lines().next().unwrap(), "## 身份号：1042");
+        let (query, _) = Handler::render_me(&data, MeTitle::Of("1042".into()), None, "查询身份#1042");
+        assert_eq!(query.lines().next().unwrap(), "## 1042的部落");
+    }
+
+    /// 超过每页 20 个部落时分页：正文只出当前页，按钮带查询 + 翻页
+    #[test]
+    fn identity_list_paginates_buttons_and_content() {
+        let users: Vec<Value> = (1..=25)
+            .map(|i| {
+                json!({
+                    "name": format!("部落{i}"),
+                    "tag": format!("#TAG{i:03}"),
+                    "state": "正常",
+                    "union": "橘盟互刷"
+                })
+            })
+            .collect();
+        let data = json!({ "openid": { "id": 1042, "user": users } });
+
+        // 第一页：20 个查询按钮 + 下一页
+        let (p1, b1) = Handler::render_me(&data, MeTitle::Of("1042".into()), None, "查询身份#1042");
+        assert!(p1.contains("**部落1**"));
+        assert!(!p1.contains("**部落21**"), "第一页不该出现第 21 个部落");
+        assert!(p1.contains("第 1 / 2 页"));
+        assert_eq!(b1.len(), 21, "20 个查询 + 1 个下一页");
+        assert_eq!(b1[0].command, "查询部落#TAG001");
+        assert_eq!(b1[19].command, "查询部落#TAG020");
+        assert_eq!(b1[20].label, "下一页");
+        assert_eq!(b1[20].command, "查询身份#1042#2");
+        // 翻页按钮点出来的指令必须能被解析
+        assert_eq!(
+            crate::command::parse(&b1[20].command),
+            Command::QueryIdentity { id: "1042".into(), page: Some(2) }
+        );
+
+        // 第二页：5 个查询按钮 + 上一页
+        let (p2, b2) = Handler::render_me(&data, MeTitle::Mine, Some(2), "我的身份");
+        assert!(p2.contains("**部落25**"));
+        assert!(!p2.contains("**部落1**"), "第二页不该出现第 1 个部落");
+        assert!(p2.contains("第 2 / 2 页"));
+        assert_eq!(b2.len(), 6, "5 个查询 + 1 个上一页");
+        assert_eq!(b2[5].label, "上一页");
+        assert_eq!(b2[5].command, "我的身份#1");
+        assert_eq!(crate::command::parse(&b2[5].command), Command::Me { page: Some(1) });
+
+        // 单页时不出现翻页按钮
+        let one = json!({ "openid": { "id": 1042, "user": [
+            { "name": "A", "tag": "#A", "state": "正常", "union": "x" }
+        ] } });
+        let (_, b3) = Handler::render_me(&one, MeTitle::Mine, None, "我的身份");
+        assert_eq!(b3.len(), 1, "单页只有查询按钮");
     }
 
     /// 按钮点出来的指令必须能被解析成「查询部落」，标签由 parse 补 #
@@ -1006,3 +1136,4 @@ mod tests {
         assert_eq!(Handler::register_buttons(&no_opponent).len(), 1);
     }
 }
+

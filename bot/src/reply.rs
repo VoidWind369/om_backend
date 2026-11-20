@@ -80,11 +80,16 @@ impl Reply {
         }
     }
 
-    /// 官方 `keyboard` 字段：一行按钮，无按钮时返回 None（payload 与原来完全一致）。
+    /// 官方 `keyboard` 字段：按每行 5 个自动折行，无按钮时返回 None。
     ///
+    /// QQ 限制每行最多 5 个按钮、最多 5 行（合计 25 个）。折行后按钮 id 仍是
+    /// 全局连续编号，跨行不重复。少于 5 个时仍是一行，payload 与原来一致。
     /// `enter` 仅单聊可用（官方限制）：单聊点击直接发送指令，群聊点击后指令进输入框。
     /// `permission.type=2` = 所有人可点。
     pub fn keyboard(&self, is_group: bool) -> Option<Value> {
+        const PER_ROW: usize = 5;
+        const MAX_ROWS: usize = 5;
+
         let buttons = match self {
             Reply::Text { buttons, .. } => buttons,
             Reply::Image(_) => return None,
@@ -93,33 +98,42 @@ impl Reply {
             return None;
         }
 
-        let row: Vec<Value> = buttons
-            .iter()
+        let rows: Vec<Value> = buttons
+            .chunks(PER_ROW)
+            .take(MAX_ROWS)
             .enumerate()
-            .map(|(index, button)| {
-                let mut action = json!({
-                    "type": 2,
-                    "permission": { "type": 2 },
-                    "data": button.command,
-                    "unsupport_tips": format!("请手动发送：{}", button.command),
-                    "reply": false,
-                });
-                if !is_group {
-                    action["enter"] = json!(true);
-                }
-                json!({
-                    "id": (index + 1).to_string(),
-                    "render_data": {
-                        "label": button.label,
-                        "visited_label": button.label,
-                        "style": 1,
-                    },
-                    "action": action,
-                })
+            .map(|(row_index, chunk)| {
+                let row: Vec<Value> = chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(col_index, button)| {
+                        let index = row_index * PER_ROW + col_index;
+                        let mut action = json!({
+                            "type": 2,
+                            "permission": { "type": 2 },
+                            "data": button.command,
+                            "unsupport_tips": format!("请手动发送：{}", button.command),
+                            "reply": false,
+                        });
+                        if !is_group {
+                            action["enter"] = json!(true);
+                        }
+                        json!({
+                            "id": (index + 1).to_string(),
+                            "render_data": {
+                                "label": button.label,
+                                "visited_label": button.label,
+                                "style": 1,
+                            },
+                            "action": action,
+                        })
+                    })
+                    .collect();
+                json!({ "buttons": row })
             })
             .collect();
 
-        Some(json!({ "content": { "rows": [{ "buttons": row }] } }))
+        Some(json!({ "content": { "rows": rows } }))
     }
 }
 
@@ -191,6 +205,29 @@ mod tests {
         let group = reply.keyboard(true).unwrap();
         let group_buttons = &group["content"]["rows"][0]["buttons"][0];
         assert!(group_buttons["action"].get("enter").is_none(), "群聊不能带 enter");
+    }
+
+    #[test]
+    fn keyboard_wraps_every_five_buttons_and_ids_stay_unique() {
+        let buttons: Vec<Button> = (1..=22)
+            .map(|i| Button::new("查询", format!("查询部落#TAG{i:03}")))
+            .collect();
+        let kb = Reply::with_buttons("正文", buttons).keyboard(false).unwrap();
+        let rows = kb["content"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 5, "22 个按钮折成 5 行");
+        assert_eq!(rows[0]["buttons"].as_array().unwrap().len(), 5);
+        assert_eq!(rows[4]["buttons"].as_array().unwrap().len(), 2);
+
+        let mut ids = Vec::new();
+        for row in rows {
+            for button in row["buttons"].as_array().unwrap() {
+                ids.push(button["id"].as_str().unwrap().to_string());
+                assert_eq!(button["render_data"]["label"], "查询");
+            }
+        }
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 22, "按钮 id 跨行不能重复");
     }
 }
 
