@@ -140,7 +140,13 @@ impl Api {
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
     }
 
-    /// 发送 markdown 消息（msg_type=2，被动回复，必须在 5 分钟内、且同一 msg_id 最多 5 条）。
+    /// 发送 markdown 消息（msg_type=2）。
+    ///
+    /// `msg_id` 为 `Some` 时是被动回复：带 `msg_id` + `msg_seq`，
+    /// 必须在 5 分钟内（群）/ 60 分钟内（单聊）、且同一 `msg_id` 最多回复
+    /// 5 次（群）/ 4 次（单），超出报 40034005 / 40034128。
+    /// `msg_id` 为 `None` 时是主动消息：不带 `msg_id`/`msg_seq`，
+    /// 受主动消息频控约束（单关系 20/qpm、每个好友每天 1000 条）。
     ///
     /// 平台约束：传了 markdown 后 `content`/`ark` 必须为空，所以 payload 不带 content 字段。
     /// `keyboard` 是可选的消息按钮（仅 markdown 支持）；带按钮失败时先去掉按钮重试
@@ -148,7 +154,7 @@ impl Api {
     pub async fn send_markdown(
         &self,
         chat: &Chat,
-        msg_id: &str,
+        msg_id: Option<&str>,
         seq: i64,
         content: &str,
         keyboard: Option<&Value>,
@@ -156,9 +162,8 @@ impl Api {
         let mut payload = json!({
             "msg_type": 2,
             "markdown": { "content": content },
-            "msg_id": msg_id,
-            "msg_seq": seq,
         });
+        attach_passive(&mut payload, msg_id, seq);
         if let Some(keyboard) = keyboard {
             payload["keyboard"] = keyboard.clone();
         }
@@ -178,12 +183,11 @@ impl Api {
                     return Ok(());
                 }
             }
-            let fallback = json!({
+            let mut fallback = json!({
                 "content": content,
                 "msg_type": 0,
-                "msg_id": msg_id,
-                "msg_seq": seq,
             });
+            attach_passive(&mut fallback, msg_id, seq);
             self.post_json(&chat.message_path(), fallback).await?;
         }
         Ok(())
@@ -194,7 +198,7 @@ impl Api {
     pub async fn send_image(
         &self,
         chat: &Chat,
-        msg_id: &str,
+        msg_id: Option<&str>,
         seq: i64,
         png: &[u8],
         // 测试标识，作为富媒体消息的可选文本；None 时 payload 与原来完全一致
@@ -212,14 +216,24 @@ impl Api {
         let mut message = json!({
             "msg_type": 7,
             "media": { "file_info": file_info },
-            "msg_id": msg_id,
-            "msg_seq": seq,
         });
+        attach_passive(&mut message, msg_id, seq);
         if let Some(text) = content.filter(|text| !text.is_empty()) {
             message["content"] = json!(text);
         }
         self.post_json(&chat.message_path(), message).await?;
         Ok(())
+    }
+}
+
+/// 被动回复才带 `msg_id` + `msg_seq`；主动消息两者都不带。
+///
+/// `msg_seq` 与 `msg_id` 联合去重，相同组合重复发送会失败（40054005），
+/// 所以序号由调用方按同一条消息递增给出。
+fn attach_passive(payload: &mut Value, msg_id: Option<&str>, seq: i64) {
+    if let Some(msg_id) = msg_id {
+        payload["msg_id"] = json!(msg_id);
+        payload["msg_seq"] = json!(seq);
     }
 }
 

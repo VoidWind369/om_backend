@@ -502,6 +502,152 @@ pub fn parse(raw: &str) -> Command {
     Command::Unknown
 }
 
+/// 指令触发前缀表：用来把一条消息里连发的多条指令切开。
+///
+/// 用户连续点击部落标签 / 身份号链接时，QQ 会把多条指令用空格拼在同一条
+/// 消息里（例如 `查询部落#ABC 查询部落#DEF`），机器人要逐条执行、逐条回复。
+///
+/// 切分点只认「前缀前面是空白」的位置：参数里出现的同名字样
+/// （比如部落名就叫「我的身份」）不会被误当成新指令。
+const COMMAND_PREFIXES: &[&str] = &[
+    "部落对战#",
+    "对战#",
+    "查询部落#",
+    "查部落#",
+    "查询日记#",
+    "查日记#",
+    "查询身份#",
+    "查身份#",
+    "查询身份号#",
+    "查身份号#",
+    "我的身份",
+    "我的部落",
+    "查权限编号",
+    "添加部落#",
+    "添加虫子#",
+    "重新登记#",
+    "部落状态#",
+    "部落名字#",
+    "修改积分#",
+    "部落开战",
+    "开战时间",
+    "发布时间#",
+    "发布40时间#",
+    "更新积分#",
+    "逆转输赢#",
+    "所有保赢",
+    "加保赢#",
+    "删保赢#",
+    "查保赢#",
+    "删除管理#",
+    "添加管理#",
+    "联盟管理#",
+    "绑定联络员#",
+    "删除联络员#",
+    "联盟转移#",
+    "平衡积分#",
+    "指令",
+    "登录",
+];
+
+/// 切分点：前缀起点处，且该起点前面必须是非空白的分隔（空格 / 换行等）。
+///
+/// 返回字节偏移，与 `str::slice` 的下标一致。
+fn cut_positions(raw: &str) -> Vec<usize> {
+    let chars: Vec<(usize, char)> = raw.char_indices().collect();
+    let mut cuts = Vec::new();
+    let mut seen_content = false;
+    let mut prev_blank = true;
+    let mut index = 0;
+
+    while index < chars.len() {
+        let (pos, ch) = chars[index];
+        if prev_blank {
+            let rest = &raw[pos..];
+            if let Some(prefix) = longest_prefix(rest) {
+                // 第一个前缀是本条消息的起点，不算切分点
+                if seen_content {
+                    cuts.push(pos);
+                }
+                seen_content = true;
+                index += prefix.chars().count();
+                prev_blank = false;
+                continue;
+            }
+        }
+        if !ch.is_whitespace() {
+            seen_content = true;
+        }
+        prev_blank = ch.is_whitespace();
+        index += 1;
+    }
+
+    cuts
+}
+
+/// 命中最长的指令前缀（`查询身份号#` 与 `查询身份#` 同源，取最长才不会被抢先）
+fn longest_prefix(text: &str) -> Option<&'static str> {
+    let mut best: Option<&'static str> = None;
+    for prefix in COMMAND_PREFIXES {
+        if text.starts_with(prefix) && best.is_none_or(|current| prefix.len() > current.len()) {
+            best = Some(prefix);
+        }
+    }
+    best
+}
+
+/// 把一条消息按指令边界切成多段（每段保留原始空白，参数里的空格不能丢）
+fn split_segments(raw: &str) -> Vec<String> {
+    let cuts = cut_positions(raw);
+    let mut segments = Vec::with_capacity(cuts.len() + 1);
+    let mut start = 0;
+    for cut in cuts {
+        segments.push(raw[start..cut].to_string());
+        start = cut;
+    }
+    segments.push(raw[start..].to_string());
+    segments
+}
+
+/// 参数里允许出现空格的指令前缀。
+///
+/// 这些指令的最后一个参数是自由文本（部落名、开战时间、管理员名字），
+/// 段尾多出来的空格属于参数本身，不能当成「后面的杂字」截掉。
+const FREE_TEXT_PREFIXES: &[&str] = &[
+    "添加部落#",
+    "添加虫子#",
+    "部落名字#",
+    "发布时间#",
+    "发布40时间#",
+    "添加管理#",
+];
+
+/// 解析一条消息里的**所有**指令。
+///
+/// 单条消息时与 `parse` 完全一致；连发多条时按指令边界切开，逐条解析。
+///
+/// 切分点只在「空白 + 指令前缀」处，因此参数里紧贴着分隔符的同名字样
+/// （部落名就叫「我的身份」）不会被切开成两条指令。
+///
+/// 段尾多余的字（「查询部落#ABC 谢谢」里的「谢谢」）不参与解析：
+/// 除自由文本指令外，每段只取第一个空白分隔的词，避免标签被拼成 `#ABC谢谢`。
+///
+/// 解析结果里可能夹着 `Unknown`（那段不是指令，比如夹在中间的闲聊），
+/// 由调用方逐条过滤——一条闲聊不该把同一条消息里其它有效指令一起吞掉。
+pub fn parse_all(raw: &str) -> Vec<Command> {
+    split_segments(raw)
+        .iter()
+        .map(|segment| {
+            let trimmed = segment.trim_start();
+            if FREE_TEXT_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
+                parse(trimmed)
+            } else {
+                parse(trimmed.split_whitespace().next().unwrap_or(""))
+            }
+        })
+        .collect()
+}
+
 /// 「指令」回复的文字菜单（无图片时的兜底，也是指令的唯一说明来源）
 pub const HELP: &[(&str, &str)] = &[
     ("部落对战#我方标签#对手标签", "登记本轮对战"),
@@ -732,5 +878,98 @@ mod tests {
     fn removed_miniprogram_commands_are_absent() {
         assert_eq!(parse("绑定小程序#abc"), Command::Unknown);
         assert_eq!(parse("解绑小程序"), Command::Unknown);
+    }
+
+    /// 一条消息里只有一条指令时，结果与 `parse` 完全一致。
+    #[test]
+    fn parse_all_matches_parse_for_single_command() {
+        for text in [
+            "查询部落#ABC",
+            "查询身份#1042",
+            "我的身份",
+            "添加部落#ABC#My Clan",
+            "指令",
+            "你好",
+        ] {
+            assert_eq!(
+                parse_all(text),
+                vec![parse(text)],
+                "单条指令解析不一致：{text}"
+            );
+        }
+    }
+
+    /// 连点两个标签后 QQ 会拼成一条消息（多条指令用空格隔开），
+    /// 必须切开成多条、逐条解析——旧实现会把它们挤成一条、标签算错。
+    #[test]
+    fn parse_all_splits_space_separated_commands() {
+        assert_eq!(
+            parse_all("查询部落#ABC 查询部落#DEF"),
+            vec![
+                Command::ClanInfo { tag: "#ABC".into() },
+                Command::ClanInfo { tag: "#DEF".into() },
+            ]
+        );
+        assert_eq!(
+            parse_all("查询部落#ABC 查询身份#1042"),
+            vec![
+                Command::ClanInfo { tag: "#ABC".into() },
+                Command::QueryIdentity {
+                    id: "1042".into(),
+                    page: None
+                },
+            ]
+        );
+        assert_eq!(parse_all("查询部落#ABC 查询部落#DEF 查询部落#GHI").len(), 3);
+    }
+
+    /// 标签不能被下一条指令的字吃掉：旧实现 `compact()` 去掉所有空白后
+    /// 得到 `查询部落#ABC查询部落#DEF`，标签会算成 `#ABC查询部落`。
+    #[test]
+    fn parse_all_keeps_tags_separate() {
+        let commands = parse_all("查询部落#ABC 查询部落#DEF");
+        match &commands[0] {
+            Command::ClanInfo { tag } => assert_eq!(tag, "#ABC"),
+            other => panic!("期望 ClanInfo，实际 {other:?}"),
+        }
+        match &commands[1] {
+            Command::ClanInfo { tag } => assert_eq!(tag, "#DEF"),
+            other => panic!("期望 ClanInfo，实际 {other:?}"),
+        }
+    }
+
+    /// 参数里的空格不能被切分截断：部落名是自由文本。
+    #[test]
+    fn parse_all_keeps_spaces_in_text_arguments() {
+        assert_eq!(
+            parse_all("添加部落#ABC#My Clan 查询部落#DEF"),
+            vec![
+                Command::AddClan {
+                    tag: "#ABC".into(),
+                    name: "My Clan".into(),
+                    worm: false
+                },
+                Command::ClanInfo { tag: "#DEF".into() },
+            ]
+        );
+    }
+
+    /// 段尾多余的字不参与解析，避免标签被拼成 `#ABC谢谢`。
+    #[test]
+    fn parse_all_ignores_trailing_words() {
+        assert_eq!(
+            parse_all("查询部落#ABC 谢谢"),
+            vec![Command::ClanInfo { tag: "#ABC".into() }]
+        );
+    }
+
+    /// 夹在中间的闲聊单独成一条（Unknown），由调用方逐条过滤，
+    /// 不能让它把同一条消息里的有效指令一起吞掉。
+    #[test]
+    fn parse_all_keeps_unknown_segments_separate() {
+        let commands = parse_all("你好 查询部落#ABC");
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0], Command::Unknown);
+        assert_eq!(commands[1], Command::ClanInfo { tag: "#ABC".into() });
     }
 }

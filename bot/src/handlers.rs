@@ -10,7 +10,7 @@ use std::sync::Arc;
 use reqwest::Method;
 use serde_json::Value;
 
-use crate::backend::{Backend, BackendError};
+use crate::backend::{Backend, BackendError, Session};
 use crate::command::{self, Command};
 use crate::config::Config;
 use crate::qq::{Api, Chat, IncomingMessage};
@@ -36,19 +36,25 @@ impl Handler {
     }
 
     /// 处理一条消息，返回需要依次发出的回复
+    ///
+    /// 一条消息里可能带**多条**指令：用户在 QQ 里连点部落标签 / 身份号链接时，
+    /// 客户端会把多条指令用空格拼在同一条消息里发出来
+    /// （例如「查询部落#ABC 查询部落#DEF」）。这里逐条解析、逐条执行，
+    /// 每条指令的查询结果各占一条消息。
     pub async fn handle(&self, message: &IncomingMessage) -> Vec<Reply> {
         if !self.config.is_allowed(&message.qq) {
             tracing::info!(qq = %message.qq, "QQ 不在白名单，忽略");
             return Vec::new();
         }
 
-        let command = command::parse(&message.content);
+        // 不存在的指令逐条跳过：不能因为夹了一句闲聊就把同一条消息里的
+        // 有效指令一起吞掉；但全是无效指令时仍然一条都不回。
+        let commands: Vec<Command> = command::parse_all(&message.content)
+            .into_iter()
+            .filter(|cmd| !is_absent_command(cmd))
+            .collect();
 
-        // 不存在的指令：既不回复，也不去后端换登录态。
-        // 群里的一句闲聊不该收到「我还不会这个指令」；未注册的 QQ 更不该
-        // 因为闲话先收到「这个 QQ 还没有账号」的建号提示——那等于对
-        // 一条不存在的指令回了两次消息。
-        if is_absent_command(&command) {
+        if commands.is_empty() {
             tracing::debug!(
                 qq = %message.qq,
                 content = %message.content,
@@ -57,49 +63,82 @@ impl Handler {
             return Vec::new();
         }
 
-        // 不需要登录态的几类：看菜单、查部落、日记、登录码提示
-        match &command {
-            Command::Menu => return self.menu(),
-            Command::ClanInfo { tag } => {
-                let is_group = matches!(message.chat, Chat::Group { .. });
-                return match self.backend.clan(tag).await {
-                    Ok(data) => vec![Reply::text(self.render_clan(&data, is_group))],
-                    Err(err) => self.fail(err),
-                };
-            }
-            // 日记由机器人本地渲染，数据走只读通道，不需要登录态
-            Command::Diary { tag, page } => return self.diary(tag, page.as_deref()).await,
-            // 登录码只能私聊取：群聊里直接回提示，不必先去查身份
-            Command::Login if matches!(message.chat, Chat::Group { .. }) => {
-                return vec![Reply::text("登录码要私聊获取：请单聊我发「登录」~")];
-            }
-            _ => {}
-        }
-
-        // 其余指令都需要身份；QQ 号即身份，但需先在 qq_bindings 中存在
-        // （未注册会收到提示），因此先取登录态
-        let session = match self.backend.session(&message.qq).await {
-            Ok(session) => session,
-            Err(err) => return self.fail(err),
-        };
-        tracing::debug!(
-            qq = %message.qq,
-            account_id = session.account_id,
-            created = session.created,
-            "解析到发送者身份"
-        );
-
-        // 私聊「登录」：只要身份，不占用用户 token，也不受设备锁限制
-        if matches!(command, Command::Login) {
-            return self.login(session.account_id).await;
-        }
-
-        let Some(token) = session.token.clone() else {
-            return self.fail(BackendError::Unauthorized);
-        };
-
         let is_group = matches!(message.chat, Chat::Group { .. });
-        self.execute(&command, &token, &message.qq, is_group).await
+        let mut replies: Vec<Reply> = Vec::new();
+        // 登录态只取一次：本条消息里的多条指令共用同一个身份
+        let mut session: Option<Session> = None;
+        // 登录态取失败时只回一次错，不对每条指令各回一遍
+        let mut session_failed = false;
+
+        for cmd in commands {
+            // 不需要登录态的几类：看菜单、查部落、日记、群聊里的登录码提示
+            match &cmd {
+                Command::Menu => {
+                    replies.extend(self.menu());
+                    continue;
+                }
+                Command::ClanInfo { tag } => {
+                    let result = match self.backend.clan(tag).await {
+                        Ok(data) => vec![Reply::text(self.render_clan(&data, is_group))],
+                        Err(err) => self.fail(err),
+                    };
+                    replies.extend(result);
+                    continue;
+                }
+                // 日记由机器人本地渲染，数据走只读通道，不需要登录态
+                Command::Diary { tag, page } => {
+                    replies.extend(self.diary(tag, page.as_deref()).await);
+                    continue;
+                }
+                // 登录码只能私聊取：群聊里直接回提示，不必先去查身份
+                Command::Login if is_group => {
+                    replies.push(Reply::text("登录码要私聊获取：请单聊我发「登录」~"));
+                    continue;
+                }
+                _ => {}
+            }
+
+            // 其余指令都需要身份；QQ 号即身份，但需先在 qq_bindings 中存在
+            // （未注册会收到提示），因此先取登录态
+            if session_failed {
+                continue;
+            }
+            if session.is_none() {
+                match self.backend.session(&message.qq).await {
+                    Ok(fetched) => session = Some(fetched),
+                    Err(err) => {
+                        replies.extend(self.fail(err));
+                        session_failed = true;
+                        continue;
+                    }
+                }
+            }
+            let Some(fetched) = session.as_ref() else {
+                continue;
+            };
+            tracing::debug!(
+                qq = %message.qq,
+                account_id = fetched.account_id,
+                created = fetched.created,
+                "解析到发送者身份"
+            );
+
+            // 私聊「登录」：只要身份，不占用用户 token，也不受设备锁限制
+            if matches!(cmd, Command::Login) {
+                replies.extend(self.login(fetched.account_id).await);
+                continue;
+            }
+
+            let Some(token) = fetched.token.clone() else {
+                replies.extend(self.fail(BackendError::Unauthorized));
+                session_failed = true;
+                continue;
+            };
+
+            replies.extend(self.execute(&cmd, &token, &message.qq, is_group).await);
+        }
+
+        replies
     }
 
     /// 私聊「登录」：为该身份生成网站登录码（6 位，5 分钟有效）
@@ -947,6 +986,10 @@ fn hour_of(starts_at: &str) -> u32 {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     /// 构造一个指向不可达地址的 Handler：
     /// 只要真去调后端，就一定会拿到错误回复。
@@ -959,6 +1002,144 @@ mod tests {
                 qq_app_secret: "test-secret".into(),
                 qq_intents: 0,
                 backend_base: "http://127.0.0.1:1".into(),
+                bot_key: "test-key".into(),
+                backend_timeout_secs: 5,
+                allowed_qq: Vec::new(),
+                test_tag: None,
+                max_concurrency: 1,
+            }),
+        )
+    }
+
+    /// 极简假后端：只认机器人会用到的三个 GET 路径，其余返回业务失败。
+    ///
+    /// 用来验证「一条消息里的多条指令会被逐条查询、逐条回复」——
+    /// 不可达后端只能证明"发过请求"，证明不了"回了对应内容的两条消息"。
+    async fn spawn_fake_backend() -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let session_calls = Arc::new(AtomicUsize::new(0));
+        let clan_calls = Arc::new(AtomicUsize::new(0));
+        let session_calls_task = session_calls.clone();
+        let clan_calls_task = clan_calls.clone();
+
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let session_calls = session_calls_task.clone();
+                let clan_calls = clan_calls_task.clone();
+                tokio::spawn(async move {
+                    // 读到请求头结束
+                    let mut buf = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    loop {
+                        let Ok(n) = socket.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    let head = String::from_utf8_lossy(&buf).to_string();
+                    let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+
+                    let data = match path {
+                        // 登录态：给一个可用 token
+                        "/bot/session" => {
+                            session_calls.fetch_add(1, Ordering::SeqCst);
+                            json!({
+                                "created": false,
+                                "account_id": 42,
+                                "token": "test-token",
+                            })
+                        }
+                        // 查部落：把请求里的标签原样回显，测试据此分辨是哪一条指令的结果
+                        "/bot/clan" => {
+                            clan_calls.fetch_add(1, Ordering::SeqCst);
+                            let tag = query_value(query, "tag");
+                            json!({
+                                "tag": tag,
+                                "name": format!("部落{tag}"),
+                                "score": 0,
+                                "partner_score": -1,
+                                "union": "橘盟互刷",
+                                "state": "正常",
+                                "create_time": "2024-01-01",
+                                "openid_set": [],
+                            })
+                        }
+                        // 身份列表
+                        "/qq/one" => json!({
+                            "openid": {
+                                "id": 42,
+                                "user": [{
+                                    "name": "海王星",
+                                    "tag": "#200RGYQ",
+                                    "state": "正常",
+                                    "union": "黑白不战",
+                                    "now_record": null,
+                                }]
+                            }
+                        }),
+                        _ => json!({ "msg": "不支持的路径" }),
+                    };
+
+                    let body = json!({ "code": true, "data": data }).to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.flush().await;
+                });
+            }
+        });
+
+        (format!("http://{addr}"), session_calls, clan_calls)
+    }
+
+    /// 从 query string 里取一个值并做百分号解码（reqwest 会把 `#` 编码成 `%23`）
+    fn query_value(query: &str, key: &str) -> String {
+        let raw = query
+            .split('&')
+            .find_map(|pair| {
+                pair.split_once('=')
+                    .filter(|(k, _)| *k == key)
+                    .map(|(_, v)| v)
+            })
+            .unwrap_or("");
+        let bytes = raw.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%' && index + 2 < bytes.len() {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+                if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                    out.push(byte);
+                    index += 3;
+                    continue;
+                }
+            }
+            out.push(bytes[index]);
+            index += 1;
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    fn handler_for_base(base: &str) -> Handler {
+        Handler::new(
+            Api::new("test-app", "test-secret"),
+            Backend::new(base.to_string(), "test-key", 5),
+            Arc::new(Config {
+                qq_app_id: "test-app".into(),
+                qq_app_secret: "test-secret".into(),
+                qq_intents: 0,
+                backend_base: base.to_string(),
                 bot_key: "test-key".into(),
                 backend_timeout_secs: 5,
                 allowed_qq: Vec::new(),
@@ -1322,5 +1503,83 @@ mod tests {
         // 没有对手时只挂我方按钮，不生成空指令
         let no_opponent = json!({ "tag": "#ABC", "opponent_clan": { "tag": "" } });
         assert_eq!(Handler::register_buttons(&no_opponent).len(), 1);
+    }
+
+    /// 一条消息里连点两个标签（QQ 会用空格拼成一条消息）：
+    /// 必须切成两条指令、查两次、回两条消息——而不是揉成一条乱码指令。
+    #[tokio::test]
+    async fn multiple_commands_in_one_message_produce_separate_replies() {
+        let (base, _session_calls, clan_calls) = spawn_fake_backend().await;
+        let handler = handler_for_base(&base);
+
+        let replies = handler.handle(&message("查询部落#ABC 查询部落#DEF")).await;
+
+        // 两条指令 → 两条回复
+        assert_eq!(
+            replies.len(),
+            2,
+            "两条指令应回两条消息，实际 {:?}",
+            replies.len()
+        );
+        // 后端被查了两次（不是一次）
+        assert_eq!(
+            clan_calls.load(Ordering::SeqCst),
+            2,
+            "两条指令应各自查一次后端"
+        );
+
+        // 每条回复的内容对得上自己的标签，没有串味
+        let bodies: Vec<String> = replies
+            .iter()
+            .map(|reply| reply.render(false).unwrap_or_default())
+            .collect();
+        assert!(
+            bodies[0].contains("#ABC") && bodies[0].contains("部落#ABC"),
+            "第一条回复应是 #ABC 的部落信息，实际：{}",
+            bodies[0]
+        );
+        assert!(
+            bodies[1].contains("#DEF") && bodies[1].contains("部落#DEF"),
+            "第二条回复应是 #DEF 的部落信息，实际：{}",
+            bodies[1]
+        );
+        assert!(
+            !bodies[0].contains("#DEF") && !bodies[1].contains("#ABC"),
+            "两条回复的内容串了：{bodies:?}"
+        );
+    }
+
+    /// 夹在中间的闲聊不该把同一条消息里的有效指令一起吞掉
+    #[tokio::test]
+    async fn unknown_segment_does_not_sink_valid_commands() {
+        let (base, _session_calls, clan_calls) = spawn_fake_backend().await;
+        let handler = handler_for_base(&base);
+
+        let replies = handler.handle(&message("你好 查询部落#ABC")).await;
+
+        assert_eq!(replies.len(), 1, "闲聊不该产生回复，有效指令仍要回");
+        assert_eq!(clan_calls.load(Ordering::SeqCst), 1);
+        assert!(replies[0]
+            .render(false)
+            .unwrap_or_default()
+            .contains("#ABC"));
+    }
+
+    /// 多条指令共用一次登录态：查两次部落也只换一次 token
+    #[tokio::test]
+    async fn login_state_is_fetched_once_for_multiple_commands() {
+        let (base, session_calls, _clan_calls) = spawn_fake_backend().await;
+        let handler = handler_for_base(&base);
+
+        let replies = handler
+            .handle(&message("我的身份 我的身份 查询身份#42"))
+            .await;
+
+        assert_eq!(replies.len(), 3, "三条指令应回三条消息");
+        assert_eq!(
+            session_calls.load(Ordering::SeqCst),
+            1,
+            "登录态只应换一次，多条指令共用"
+        );
     }
 }
