@@ -144,9 +144,13 @@ impl Reply {
 /// - 单聊用 `qqbot-cmd-enter`：点击直接发送指令；
 /// - 群聊不支持 enter，用 `qqbot-cmd-input`：点击把指令填入输入框，用户再发。
 ///
-/// `text` 里的特殊字符必须 urlencode：`#` 要转成 `%23`，否则会被 markdown 当标题；
-/// `&`、`"` 等也要转义。中文按官方示例在属性值里可直接写，原样保留，
-/// 避免客户端不解码时把指令发成乱码。`show` 是显示的蓝字标签。
+/// `text` 是点击后发送的指令，官方要求 urlencode：`#` 转成 `%23`，否则会被 markdown
+/// 当标题；中文按官方示例在属性值里可直接写，原样保留，避免客户端不解码时把指令
+/// 发成乱码。
+///
+/// `show` 是用户在消息里看到的可点击文字（本次是部落标签本身，如 `#8VYJ08JR`）。
+/// 这里刻意**不**编码 `#`：客户端若不解码，`%23` 会原样显示成 `%238VYJ08JR`；
+/// 原样写则解码与否都显示 `#8VYJ08JR`。只转义会破坏 XML 属性语法的字符。
 pub fn cmd_link(command: &str, show: &str, is_group: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(command.len());
@@ -166,12 +170,17 @@ pub fn cmd_link(command: &str, show: &str, is_group: bool) -> String {
             }
         }
     }
+    let shown = show
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
     let tag = if is_group {
         "qqbot-cmd-input"
     } else {
         "qqbot-cmd-enter"
     };
-    format!("<{tag} text=\"{encoded}\" show=\"{show}\" />")
+    format!("<{tag} text=\"{encoded}\" show=\"{shown}\" />")
 }
 
 /// 在渲染完成的文本末尾追加测试标识（独立一行）。
@@ -261,6 +270,24 @@ mod tests {
         assert_eq!(
             page,
             "<qqbot-cmd-enter text=\"查询身份%231042%232\" show=\"下一页\" />"
+        );
+    }
+
+    /// show 是用户看到的可点击文字：标签里的 # 必须原样保留，
+    /// 只编码会破坏 XML 属性语法的字符（客户端若不解码，%23 会显示成 %23）。
+    #[test]
+    fn cmd_link_show_keeps_hash_verbatim_and_escapes_markup() {
+        let link = cmd_link("查询部落#8VYJ08JR", "#8VYJ08JR", false);
+        assert_eq!(
+            link,
+            "<qqbot-cmd-enter text=\"查询部落%238VYJ08JR\" show=\"#8VYJ08JR\" />"
+        );
+        assert!(!link.contains("%238VYJ08JR\" />"), "show 里的 # 不该被编码");
+
+        let escaped = cmd_link("查询部落#ABC", "a&b<c>d\"e", false);
+        assert_eq!(
+            escaped,
+            "<qqbot-cmd-enter text=\"查询部落%23ABC\" show=\"a&amp;b&lt;c&gt;d&quot;e\" />"
         );
     }
 

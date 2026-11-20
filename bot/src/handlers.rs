@@ -771,12 +771,13 @@ impl Handler {
         out
     }
 
-    /// 渲染身份对应的部落列表：每行部落名后内嵌一个「查询」文字链，点一下即查该行。
+    /// 渲染身份对应的部落列表：部落标签本身是可点击文字链，点标签即查该行。
     ///
     /// 两条指令抬头不同：我的身份 → `## 身份号：xxxx`；查询身份号 → `## xxxx的部落`。
     /// 用文字链而非底部 keyboard 按钮——按钮只能堆在消息底部（官方限制），
     /// 文字链能落在正文每一行，且没有「每行5个、最多5行、合计25个」的数量上限。
-    /// 每页 20 个部落，翻页同样用正文里的「上一页 / 下一页」文字链。
+    /// 每页 20 个部落，翻页同样用正文里的「上一页 / 下一页」文字链；
+    /// 消息末尾统一附一句「点击标签查询部落」的说明。
     fn render_me(
         data: &Value,
         title: MeTitle,
@@ -816,13 +817,13 @@ impl Handler {
 
         for item in &users[start..end] {
             out.push_str("\n\n***\n\n");
-            // 部落名独占一行；这一行末尾跟一个可点击的「查询」蓝字
-            out.push_str(&format!("**{}**　{}\n", piece(item, "/name"), Self::query_link(item, is_group)));
-            // 行首 # 会被 QQ markdown 当成标题（大字体），加反斜杠转义，
-            // 渲染结果仍是 #8VYJ08JR，不换行、不省略、内容不变
+            // 部落名独占一行
+            out.push_str(&format!("**{}**\n", piece(item, "/name")));
+            // 第二行：部落标签本身是可点击文字链，点标签即查该行部落；
+            // 后面跟状态与联盟，保持原来「标签 | 状态 | 联盟」的一行结构
             out.push_str(&format!(
-                "\\{} | {} | {}\n",
-                piece(item, "/tag"),
+                "{} | {} | {}\n",
+                Self::tag_link(item, is_group),
                 piece(item, "/state"),
                 piece(item, "/union")
             ));
@@ -861,16 +862,21 @@ impl Handler {
             }
         }
 
+        // 底部说明：告诉用户标签本身可点
+        out.push_str("\n\n点击标签查询部落");
+
         out
     }
 
-    /// 某行部落的「查询」文字链：点击发 `查询部落#标签`。标签为空时不生成（避免无效指令）。
-    fn query_link(item: &Value, is_group: bool) -> String {
+    /// 某行部落的标签文字链：标签文字本身可点，点击发 `查询部落#标签`。
+    /// 标签为空时不生成（避免无效指令）。
+    fn tag_link(item: &Value, is_group: bool) -> String {
         let tag = piece(item, "/tag").trim_start_matches('#').to_string();
         if tag.is_empty() {
             String::new()
         } else {
-            cmd_link(&format!("查询部落#{tag}"), "查询", is_group)
+            // show 是用户在消息里看到的可点击文字，这里就是部落标签本身
+            cmd_link(&format!("查询部落#{tag}"), &format!("#{tag}"), is_group)
         }
     }
 }
@@ -1005,20 +1011,32 @@ mod tests {
         let out = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
         assert_eq!(out.lines().next().unwrap(), "## 身份号：5525");
         assert!(out.contains(long_name), "部落名被省略或截断");
-        assert!(out.contains(&format!("**{long_name}**")), "部落名未独占整行");
-        // 部落名这一行内嵌「查询」文字链，点击发「查询部落#标签」（# 已 urlencode 成 %23）
-        let name_line = out.lines().find(|line| line.contains(long_name)).unwrap();
-        assert!(name_line.contains("show=\"查询\""), "部落名行没有「查询」文字链");
-        assert!(name_line.contains("qqbot-cmd-enter"), "单聊应该用直接发送的 cmd-enter");
-        assert!(name_line.contains("text=\"查询部落%238VYJ08JR\""), "查询指令未正确 urlencode");
+        assert!(
+            out.contains(&format!("**{long_name}**")),
+            "部落名未独占整行"
+        );
+        // 旧的「查询」文字链已去掉：标签本身才是可点的
+        assert!(!out.contains("show=\"查询\""), "不该再有「查询」文字链");
+        // 部落标签本身是可点击文字链（点击发「查询部落#标签」）
+        assert!(out.contains("show=\"#8VYJ08JR\""), "标签本身应为可点文字链");
+        assert!(
+            out.contains("qqbot-cmd-enter"),
+            "单聊应该用直接发送的 cmd-enter"
+        );
+        assert!(out.contains("text=\"查询部落%238VYJ08JR\""), "查询指令未正确 urlencode");
 
         let lines: Vec<&str> = out.lines().collect();
         let name_idx = lines.iter().position(|line| line.contains(long_name)).unwrap();
-        // 下一行以 \# 转义开头，避免行首 # 被 QQ markdown 渲染成标题（大字体）
-        assert_eq!(lines[name_idx + 1], "\\#8VYJ08JR | 正常 | 橘盟互刷");
+        // 标签在第二行，后面跟状态与联盟；# 在 show 属性内，不会被当成标题
+        assert_eq!(
+            lines[name_idx + 1],
+            "<qqbot-cmd-enter text=\"查询部落%238VYJ08JR\" show=\"#8VYJ08JR\" /> | 正常 | 橘盟互刷"
+        );
         assert!(!out.contains("标签："), "第二行出现了字段名");
         assert!(!out.contains("状态："), "第二行出现了字段名");
         assert!(!out.contains("联盟："), "第二行出现了字段名");
+        // 底部说明
+        assert!(out.contains("点击标签查询部落"), "底部缺少点击说明");
     }
 
     /// 「查询身份#身份号」走的是 /qq/one?id=，返回结构与「我的身份」相同，
@@ -1037,17 +1055,29 @@ mod tests {
                 }]
             }
         });
-        let out = Handler::render_me(&data, MeTitle::Of("1042".into()), None, "查询身份#1042", false);
+        let out = Handler::render_me(
+            &data,
+            MeTitle::Of("1042".into()),
+            None,
+            "查询身份#1042",
+            false,
+        );
         // 「查询身份号」抬头是「xxxx的部落」；「我的身份」抬头则是「身份号：xxxx」
         assert_eq!(out.lines().next().unwrap(), "## 1042的部落");
         assert!(!out.contains("我的身份"), "抬头不应再写「我的身份」");
         assert!(!out.contains("**身份号**"), "身份号那行应已删除");
         assert!(out.contains("**海王星**"), "部落名未独占整行");
-        assert!(out.contains("\\#200RGYQ | 正常 | 黑白不战"));
+        assert!(out.contains(
+            "<qqbot-cmd-enter text=\"查询部落%23200RGYQ\" show=\"#200RGYQ\" /> | 正常 | 黑白不战"
+        ));
         assert!(!out.contains("标签：") && !out.contains("状态：") && !out.contains("联盟："));
-        // 每行一个「查询」文字链（不是底部按钮），指令正确编码
-        assert!(out.contains("text=\"查询部落%23200RGYQ\""));
-        assert_eq!(out.matches("show=\"查询\"").count(), 1, "应有 1 个查询文字链");
+        // 每行一个标签文字链（不是底部按钮），指令正确编码
+        assert_eq!(
+            out.matches("show=\"#200RGYQ\"").count(),
+            1,
+            "应有 1 个标签文字链"
+        );
+        assert!(!out.contains("show=\"查询\""), "不该再有「查询」文字链");
         // 解析出的指令确实携带这个身份号
         assert_eq!(
             crate::command::parse("查询身份#1042"),
@@ -1069,7 +1099,13 @@ mod tests {
         });
         let mine = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
         assert_eq!(mine.lines().next().unwrap(), "## 身份号：1042");
-        let query = Handler::render_me(&data, MeTitle::Of("1042".into()), None, "查询身份#1042", false);
+        let query = Handler::render_me(
+            &data,
+            MeTitle::Of("1042".into()),
+            None,
+            "查询身份#1042",
+            false,
+        );
         assert_eq!(query.lines().next().unwrap(), "## 1042的部落");
     }
 
@@ -1088,12 +1124,14 @@ mod tests {
             .collect();
         let data = json!({ "openid": { "id": 1042, "user": users } });
 
-        // 第一页：20 行部落各带查询链 + 下一页文字链
+        // 第一页：20 行部落各带标签文字链 + 下一页文字链
         let p1 = Handler::render_me(&data, MeTitle::Of("1042".into()), None, "查询身份#1042", false);
         assert!(p1.contains("**部落1**"));
         assert!(!p1.contains("**部落21**"), "第一页不该出现第 21 个部落");
         assert!(p1.contains("第 1 / 2 页"));
-        assert_eq!(p1.matches("show=\"查询\"").count(), 20, "每行一个查询链");
+        assert_eq!(p1.matches("show=\"#TAG").count(), 20, "每行一个标签文字链");
+        assert!(p1.contains("show=\"#TAG001\""));
+        assert!(p1.contains("show=\"#TAG020\""));
         assert!(p1.contains("text=\"查询部落%23TAG001\""));
         assert!(p1.contains("text=\"查询部落%23TAG020\""));
         assert!(p1.contains("show=\"下一页\""));
@@ -1109,7 +1147,7 @@ mod tests {
         assert!(p2.contains("**部落25**"));
         assert!(!p2.contains("**部落1**"), "第二页不该出现第 1 个部落");
         assert!(p2.contains("第 2 / 2 页"));
-        assert_eq!(p2.matches("show=\"查询\"").count(), 5);
+        assert_eq!(p2.matches("show=\"#TAG").count(), 5);
         assert!(p2.contains("show=\"上一页\""));
         assert!(p2.contains("text=\"我的身份%231\""));
         assert_eq!(crate::command::parse("我的身份#1"), Command::Me { page: Some(1) });
@@ -1120,7 +1158,9 @@ mod tests {
         ] } });
         let p3 = Handler::render_me(&one, MeTitle::Mine, None, "我的身份", false);
         assert!(!p3.contains("show=\"上一页\"") && !p3.contains("show=\"下一页\""));
-        assert_eq!(p3.matches("show=\"查询\"").count(), 1);
+        assert_eq!(p3.matches("show=\"#A\"").count(), 1);
+        // 底部说明每条都有
+        assert!(p3.contains("点击标签查询部落"));
     }
 
     /// 群聊不支持 cmd-enter（直接发送），要用 cmd-input（填入输入框）
@@ -1138,6 +1178,38 @@ mod tests {
         let group = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", true);
         assert!(group.contains("qqbot-cmd-input"));
         assert!(!group.contains("qqbot-cmd-enter"));
+    }
+
+    /// 标签文字链点出来的指令必须能被解析成「查询部落#标签」
+    #[test]
+    fn tag_link_dispatches_to_clan_query() {
+        let data = json!({
+            "openid": {
+                "id": 1042,
+                "user": [{ "name": "海王星", "tag": "#200RGYQ", "state": "正常", "union": "黑白不战" }]
+            }
+        });
+        let out = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
+        assert_eq!(
+            crate::command::parse("查询部落#200RGYQ"),
+            Command::ClanInfo {
+                tag: "#200RGYQ".into()
+            }
+        );
+        // 正文里那一条链接的文字链，编码后与解析用的指令一致
+        assert!(out.contains("text=\"查询部落%23200RGYQ\""));
+    }
+
+    /// 没有绑定部落时不给点击说明（没有标签可点）
+    #[test]
+    fn empty_identity_has_no_click_hint() {
+        let data = json!({ "openid": { "id": 1042, "user": [] } });
+        let out = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
+        assert!(out.contains("该身份号没有绑定部落"));
+        assert!(
+            !out.contains("点击标签查询部落"),
+            "没有标签可点时不该有说明"
+        );
     }
 
     /// 按钮点出来的指令必须能被解析成「查询部落」，标签由 parse 补 #
@@ -1165,4 +1237,5 @@ mod tests {
         assert_eq!(Handler::register_buttons(&no_opponent).len(), 1);
     }
 }
+
 
