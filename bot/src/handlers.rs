@@ -178,7 +178,7 @@ impl Handler {
     /// （辅助类登录、我的身份的说明是多余的，不写）。
     fn menu(&self) -> Vec<Reply> {
         let content = format!(
-            "## 指令菜单\n\n点击下方按钮进入对应分类。\n\n1. 管理指令 — 改动数据 / 管理信息（{} 条）\n2. 成员指令 — 登记 + 日常查询（{} 条）",
+            "## 指令菜单\n\n点击下方按钮进入对应分类。\n\n管理指令 — 改动数据 / 管理信息（{} 条）\n成员指令 — 登记 + 日常查询（{} 条）",
             command::ADMIN_COMMANDS.len(),
             command::MEMBER_COMMANDS.len()
         );
@@ -206,24 +206,22 @@ impl Handler {
             .collect()
     }
 
-    /// 正文文字链排版：每条一行「序号. 指令 — 说明」，说明紧跟指令、逐行对齐。
-    /// `start` 是起始编号，让主菜单的分类与辅助编号连续。
-    fn command_link_lines(items: &[(&str, &str, &str)], start: usize) -> String {
+    /// 指令列表排版，参考部落列表的「每条一块」结构：每条前面用 `***` 分割，
+    /// 指令名独占一行（文字链），说明另起一行。指令只有「名字 + 说明」两项，
+    /// 不像部落后接标签/状态/对战多行，所以这里每条只排两行，不照抄字段。
+    fn command_link_lines(items: &[(&str, &str, &str)]) -> String {
         items
             .iter()
-            .enumerate()
-            .map(|(i, (label, cmd, desc))| {
-                format!("{}. {} — {desc}\n", start + i, cmd_link(cmd, label, false))
-            })
+            .map(|(label, cmd, desc)| format!("\n\n***\n\n{}\n{desc}", cmd_link(cmd, label, false)))
             .collect()
     }
 
-    /// 分类菜单：正文文字链编号列表，说明紧跟指令，不用底部按钮（不扎堆）。
+    /// 分类菜单：参照部落列表的块式列表，不用编号、不用底部按钮（不扎堆）。
     fn category_menu(title: &str, items: &[(&str, &str, &str)]) -> Vec<Reply> {
         let content = format!(
-            "## {title}\n\n共 {} 条，点击指令填入输入框，补全参数后发送。\n\n{}\n***",
+            "## {title}\n\n共 {} 条，点击指令填入输入框，补全参数后发送。{}\n\n***",
             items.len(),
-            Self::command_link_lines(items, 1)
+            Self::command_link_lines(items)
         );
         vec![Reply::text(content)]
     }
@@ -1993,8 +1991,9 @@ mod tests {
             );
         }
         // 正文只给管理指令、成员指令写说明；辅助类的说明是多余的
-        assert!(content.contains("1. 管理指令 — 改动数据"), "缺管理指令说明");
-        assert!(content.contains("2. 成员指令 — 登记"), "缺成员指令说明");
+        assert!(content.contains("管理指令 — 改动数据"), "缺管理指令说明");
+        assert!(content.contains("成员指令 — 登记"), "缺成员指令说明");
+        assert!(!content.contains("1. 管理指令"), "主菜单不该有数字编号");
         assert!(
             !content.contains("私聊获取网站登录码"),
             "辅助类说明多余，不该写"
@@ -2015,8 +2014,12 @@ mod tests {
         assert!(admin[0].keyboard(false).is_none(), "二级菜单不该有底部按钮");
         for (name, cmd, desc) in command::ADMIN_COMMANDS {
             assert!(
-                admin_content.contains(&format!("{} — {desc}", cmd_link(cmd, name, false))),
-                "管理菜单缺「{name}」文字链或说明"
+                admin_content.contains(&cmd_link(cmd, name, false)),
+                "管理菜单缺「{name}」文字链"
+            );
+            assert!(
+                admin_content.lines().any(|l| l == *desc),
+                "管理菜单缺「{name}」说明独占一行"
             );
         }
         assert!(
@@ -2036,8 +2039,12 @@ mod tests {
         );
         for (name, cmd, desc) in command::MEMBER_COMMANDS {
             assert!(
-                member_content.contains(&format!("{} — {desc}", cmd_link(cmd, name, false))),
-                "成员菜单缺「{name}」文字链或说明"
+                member_content.contains(&cmd_link(cmd, name, false)),
+                "成员菜单缺「{name}」文字链"
+            );
+            assert!(
+                member_content.lines().any(|l| l == *desc),
+                "成员菜单缺「{name}」说明独占一行"
             );
         }
         assert!(
@@ -2046,7 +2053,8 @@ mod tests {
         );
     }
 
-    /// 每条指令的文字链与说明写在同一行，逐条对齐；不分页、不扎堆。
+    /// 每条指令参考部落列表的块式排版：指令名独占一行、说明独占一行、
+    /// 每条用 `***` 分隔，不带数字编号；不分页、不扎堆。
     #[test]
     fn menu_covers_all_commands_with_descriptions() {
         let handler = handler_touching_unreachable_backend();
@@ -2066,14 +2074,30 @@ mod tests {
                 replies[0].keyboard(false).is_none(),
                 "{title}不该有底部按钮"
             );
-            for (i, (name, cmd, desc)) in items.iter().enumerate() {
-                // 编号 + 文字链 + 说明必须在同一行，逐条对齐
-                let line = format!("{}. {} — {desc}", i + 1, cmd_link(cmd, name, false));
+            let lines: Vec<&str> = content.lines().collect();
+            for (name, cmd, desc) in items.iter() {
+                // 指令名文字链独占一行，说明独占下一行（块式列表，不写编号）
+                let link = cmd_link(cmd, name, false);
+                let link_pos = lines
+                    .iter()
+                    .position(|l| *l == link)
+                    .unwrap_or_else(|| panic!("{title}缺「{name}」文字链独占一行"));
+                assert_eq!(
+                    lines.get(link_pos + 1).copied(),
+                    Some(*desc),
+                    "{title}「{name}」说明应紧跟在指令名下一行"
+                );
                 assert!(
-                    content.lines().any(|l| l == line),
-                    "{title}缺「{name}」的编号+文字链+说明同行排版，实际：{line}"
+                    !content.contains(&format!("1. {link}")),
+                    "{title}不该有数字编号"
                 );
             }
+            // 每条以 *** 分隔，块数应与指令数一致
+            assert_eq!(
+                content.matches("\n\n***\n\n").count(),
+                items.len(),
+                "{title}分割线块数应等于指令数"
+            );
             assert!(content.trim_end().ends_with("***"), "{title}缺分割线收尾");
         }
     }
