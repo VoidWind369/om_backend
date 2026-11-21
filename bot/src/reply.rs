@@ -183,6 +183,71 @@ pub fn cmd_link(command: &str, show: &str, is_group: bool) -> String {
     format!("<{tag} text=\"{encoded}\" show=\"{shown}\" />")
 }
 
+/// 去掉正文里的 QQ 文字链标签，保留用户看到的 `show` 文字。
+///
+/// 用于降级重试：私聊对 `<qqbot-cmd-enter>` 的校验可能比群聊严，
+/// 去掉文字链后至少能把 markdown 排版（标题、加粗、分割线）正常发出去，
+/// 不至于整条掉到纯文本。
+pub fn strip_cmd_links(markdown: &str) -> String {
+    let mut text = markdown.to_string();
+    while let Some(start) = text.find("<qqbot-cmd-") {
+        let Some(end_rel) = text[start..].find("/>") else {
+            break;
+        };
+        let end = start + end_rel + 2;
+        let tag = text[start..end].to_string();
+        let show = attr(&tag, "show").map(unescape_attr).unwrap_or_default();
+        text.replace_range(start..end, &show);
+    }
+    text
+}
+
+/// 把 markdown 正文转成可读纯文本，仅在平台连 markdown 都拒绝时兜底。
+///
+/// 绝不把 `##` / `**` / `<qqbot-cmd-*>` 这类源码原样发给用户——
+/// 那正是「回复的是 markdown 源码」现象的直接原因。
+pub fn to_plain_text(markdown: &str) -> String {
+    let mut lines = Vec::new();
+    for raw in strip_cmd_links(markdown).lines() {
+        let mut line = raw.trim_start();
+        // markdown 标题：# / ## / ### 后跟空格
+        if let Some(rest) = line.strip_prefix("### ") {
+            line = rest;
+        } else if let Some(rest) = line.strip_prefix("## ") {
+            line = rest;
+        } else if let Some(rest) = line.strip_prefix("# ") {
+            line = rest;
+        }
+        // QQ 的水平分割线是 ***；标准 markdown 的 --- 也一并处理
+        if matches!(line.trim(), "***" | "---" | "___") {
+            lines.push("———".to_string());
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("> ") {
+            line = rest;
+        }
+        let line = line.replace("**", "").replace("__", "").replace("~~", "");
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// 取 XML 风格属性的值（只处理 `name="..."`）
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let needle = format!("{name}=\"");
+    let from = tag.find(&needle)? + needle.len();
+    let to = from + tag[from..].find('"')?;
+    Some(tag[from..to].to_string())
+}
+
+/// 反转义 `cmd_link` 的 show 里转义过的字符
+fn unescape_attr(text: String) -> String {
+    text.replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 /// 在渲染完成的文本末尾追加测试标识（独立一行）。
 /// 正文排版一个字符都不动；`tag` 为 None 时原样返回。
 pub fn with_test_tag(rendered: String, tag: Option<&str>) -> String {
@@ -251,6 +316,34 @@ mod tests {
         let group = reply.keyboard(true).unwrap();
         let group_buttons = &group["content"]["rows"][0]["buttons"][0];
         assert!(group_buttons["action"].get("enter").is_none(), "群聊不能带 enter");
+    }
+
+    /// 平台拒绝 markdown 时的兜底文本必须可读：
+    /// 不能出现 `##`、`**`、`<qqbot-cmd-*>` 这类源码标记，
+    /// 同时文字链的 show 文字（用户原本看到的标签/登记）必须保留。
+    #[test]
+    fn plain_text_fallback_strips_markdown_but_keeps_visible_words() {
+        let md = concat!(
+            "## 身份号：42\n\n",
+            "***\n\n",
+            "**部落甲**\n",
+            "<qqbot-cmd-enter text=\"查询部落%23AAA111\" show=\"#AAA111\" /> | 正常 | 橘盟互刷\n",
+            "<qqbot-cmd-enter text=\"部落对战%23AAA111\" show=\"登记\" />\n\n",
+            "点击标签查询部落"
+        );
+        let plain = to_plain_text(md);
+
+        assert!(!plain.contains("##"), "标题标记泄漏：{plain}");
+        assert!(!plain.contains("**"), "加粗标记泄漏：{plain}");
+        assert!(!plain.contains("<qqbot-cmd-"), "文字链标签泄漏：{plain}");
+        assert!(!plain.contains("%23"), "编码后的指令泄漏：{plain}");
+        assert!(plain.contains("身份号：42"), "标题正文丢失：{plain}");
+        assert!(plain.contains("部落甲"), "部落名丢失：{plain}");
+        assert!(
+            plain.contains("#AAA111 | 正常 | 橘盟互刷"),
+            "文字链 show 未保留：{plain}"
+        );
+        assert!(plain.contains("登记"), "登记链 show 未保留：{plain}");
     }
 
     #[test]

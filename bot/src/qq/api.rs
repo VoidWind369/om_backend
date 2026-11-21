@@ -149,8 +149,15 @@ impl Api {
     /// 受主动消息频控约束（单关系 20/qpm、每个好友每天 1000 条）。
     ///
     /// 平台约束：传了 markdown 后 `content`/`ark` 必须为空，所以 payload 不带 content 字段。
-    /// `keyboard` 是可选的消息按钮（仅 markdown 支持）；带按钮失败时先去掉按钮重试
-    /// markdown 保住排版，仍失败才降级为纯文本，保证回复不丢。
+    ///
+    /// 降级顺序（逐级牺牲表现力，但**绝不把 markdown 源码发给用户**）：
+    /// 1. 原样发 markdown（含按钮）；
+    /// 2. 去掉 keyboard 重试（按钮权限/格式问题）；
+    /// 3. 去掉正文文字链 `<qqbot-cmd-*>` 重试——私聊对该标签的校验可能更严，
+    ///    去掉后仍保住标题/加粗/分割线的 markdown 排版；
+    /// 4. 以上都失败才转纯文本：用 `to_plain_text` 剥掉所有 markdown 标记与文字链标签。
+    ///    旧实现在这里直接把 `content` 当纯文本发，用户看到的就是「## 身份号：xxx」
+    ///    这种源码——这是明确要避免的。
     pub async fn send_markdown(
         &self,
         chat: &Chat,
@@ -159,38 +166,18 @@ impl Api {
         content: &str,
         keyboard: Option<&Value>,
     ) -> anyhow::Result<()> {
-        let mut payload = json!({
-            "msg_type": 2,
-            "markdown": { "content": content },
-        });
-        attach_passive(&mut payload, msg_id, seq);
-        if let Some(keyboard) = keyboard {
-            payload["keyboard"] = keyboard.clone();
-        }
-
-        if let Err(err) = self.post_json(&chat.message_path(), payload.clone()).await {
-            tracing::warn!(error = %err, "markdown 发送失败，尝试重发");
-            if keyboard.is_some() {
-                let mut without_buttons = payload.clone();
-                if let Some(fields) = without_buttons.as_object_mut() {
-                    fields.remove("keyboard");
-                }
-                if self
-                    .post_json(&chat.message_path(), without_buttons)
-                    .await
-                    .is_ok()
-                {
-                    return Ok(());
+        let mut last_error = None;
+        for mut payload in markdown_fallbacks(content, keyboard) {
+            attach_passive(&mut payload, msg_id, seq);
+            match self.post_json(&chat.message_path(), payload).await {
+                Ok(_) => return Ok(()),
+                Err(err) => {
+                    tracing::warn!(error = %err, "消息发送失败，尝试下一级降级");
+                    last_error = Some(err);
                 }
             }
-            let mut fallback = json!({
-                "content": content,
-                "msg_type": 0,
-            });
-            attach_passive(&mut fallback, msg_id, seq);
-            self.post_json(&chat.message_path(), fallback).await?;
         }
-        Ok(())
+        Err(last_error.unwrap_or_else(|| anyhow::anyhow!("消息所有发送方式均失败")))
     }
 
     /// 发送机器人本地生成的 PNG：先按二进制直传上传拿 file_info，
@@ -226,6 +213,48 @@ impl Api {
     }
 }
 
+/// 生成逐级降级的 payload 序列（只含消息内容，不含 `msg_id`/`msg_seq`）。
+///
+/// 抽成纯函数是为了离线验证最关键的约束：**最后一级必须是剥干净的纯文本，
+/// 任何情况下都不能把 markdown 源码原样发给用户**。
+fn markdown_fallbacks(content: &str, keyboard: Option<&Value>) -> Vec<Value> {
+    let mut steps = Vec::with_capacity(4);
+
+    // 1. 原样 markdown（可能带按钮）
+    let mut first = json!({
+        "msg_type": 2,
+        "markdown": { "content": content },
+    });
+    if let Some(keyboard) = keyboard {
+        first["keyboard"] = keyboard.clone();
+    }
+    steps.push(first);
+
+    // 2. 去按钮重试（按钮权限/格式问题）
+    if keyboard.is_some() {
+        steps.push(json!({
+            "msg_type": 2,
+            "markdown": { "content": content },
+        }));
+    }
+
+    // 3. 去文字链重试（私聊对 <qqbot-cmd-*> 的校验可能更严），保住 markdown 排版
+    let stripped = crate::reply::strip_cmd_links(content);
+    if stripped != content {
+        steps.push(json!({
+            "msg_type": 2,
+            "markdown": { "content": stripped },
+        }));
+    }
+
+    // 4. 最终兜底：可读纯文本，绝不带 markdown 标记
+    steps.push(json!({
+        "msg_type": 0,
+        "content": crate::reply::to_plain_text(content),
+    }));
+    steps
+}
+
 /// 被动回复才带 `msg_id` + `msg_seq`；主动消息两者都不带。
 ///
 /// `msg_seq` 与 `msg_id` 联合去重，相同组合重复发送会失败（40054005），
@@ -247,4 +276,45 @@ fn binary_upload(payload: &mut Value, file_name: &str, bytes: &[u8]) -> anyhow::
     payload["file_name"] = json!(file_name);
     payload["file_data"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 降级链的最后一跳必须是纯文本，且正文里不能残留任何 markdown 源码标记。
+    /// 这条测试锁死「用户永远看不到 markdown 源码」这个底线。
+    #[test]
+    fn last_fallback_is_plain_text_without_markdown_source() {
+        let content = "## 身份号：42\n\n**部落甲**\n<qqbot-cmd-enter text=\"查询部落%23AAA\" show=\"#AAA\" />";
+        let steps = markdown_fallbacks(content, None);
+
+        assert!(steps.len() >= 2, "至少要有 markdown 和纯文本两级");
+        assert_eq!(steps[0]["msg_type"], 2, "第一级应是 markdown");
+
+        let last = steps.last().unwrap();
+        assert_eq!(last["msg_type"], 0, "最后一级应是纯文本");
+        let text = last["content"].as_str().unwrap();
+        assert!(!text.contains("##"), "标题标记泄漏：{text}");
+        assert!(!text.contains("**"), "加粗标记泄漏：{text}");
+        assert!(!text.contains("<qqbot-cmd-"), "文字链标签泄漏：{text}");
+        assert!(text.contains("身份号：42"), "正文丢失：{text}");
+        assert!(text.contains("#AAA"), "文字链的 show 丢失：{text}");
+    }
+
+    /// 带按钮 + 文字链时共四级；每一级都只能是 markdown 或干净纯文本。
+    #[test]
+    fn fallback_chain_covers_button_and_link_cases() {
+        let content = "## 部落信息\n<qqbot-cmd-enter text=\"查询部落%23AAA\" show=\"#AAA\" />";
+        let keyboard = json!({ "content": { "rows": [] } });
+        let steps = markdown_fallbacks(content, Some(&keyboard));
+
+        assert_eq!(steps.len(), 4, "原样/去按钮/去文字链/纯文本 共四级");
+        assert!(!steps[0].get("keyboard").is_none(), "第一级应带按钮");
+        assert!(steps[1].get("keyboard").is_none(), "第二级应去掉按钮");
+        for step in &steps[..3] {
+            assert_eq!(step["msg_type"], 2, "前三级应保住 markdown 排版");
+        }
+        assert_eq!(steps[3]["msg_type"], 0);
+    }
 }
