@@ -175,7 +175,7 @@ impl Handler {
     ///
     /// 两大类（管理指令 / 成员指令）各是一个按钮，点击进二级菜单；
     /// 辅助类指令不属于任何大类，直接挂在主菜单上。
-    /// 主菜单：两大类 + 辅助类共 4 个按钮，一排。全部无参，点击直接发送。
+    /// 主菜单：两大类 + 辅助类共 4 个按钮，每排 2 个、共两排。全部无参，点击直接发送。
     fn menu(&self) -> Vec<Reply> {
         let mut buttons: Vec<Button> = vec![
             Button::new("管理指令", "管理指令"),
@@ -188,7 +188,7 @@ impl Handler {
         )]
     }
 
-    /// 每条菜单消息最多两排（10 个按钮），多出来的指令分页展示。
+    /// 每条菜单消息最多 5 排（每排 2 个、合计 10 个按钮），多出来的指令分页展示。
     /// 翻页用正文文字链，不占按钮名额。
     const MENU_PAGE_SIZE: usize = 10;
 
@@ -235,12 +235,12 @@ impl Handler {
         vec![Reply::with_buttons(content, buttons)]
     }
 
-    /// 管理指令二级菜单：两排一页，多出来的翻页
+    /// 管理指令二级菜单：每排 2 个、最多 5 排一页，多出来的翻页
     fn admin_menu(&self, page: usize) -> Vec<Reply> {
         Self::paged_menu("管理指令", "管理指令", command::ADMIN_COMMANDS, page)
     }
 
-    /// 成员指令二级菜单：两排一页，多出来的翻页
+    /// 成员指令二级菜单：每排 2 个、最多 5 排一页，多出来的翻页
     fn member_menu(&self, page: usize) -> Vec<Reply> {
         Self::paged_menu("成员指令", "成员指令", command::MEMBER_COMMANDS, page)
     }
@@ -1848,12 +1848,12 @@ mod tests {
         assert_eq!(replies.len(), 1);
         let keyboard = replies[0].keyboard(false).expect("查部落回复应带按钮");
         let rows = keyboard["content"]["rows"].as_array().unwrap();
-        let buttons = rows[0]["buttons"].as_array().unwrap();
-        assert_eq!(
-            buttons.len(),
-            4,
-            "4 个状态按钮应排在同一行（每行最多 5 个）"
-        );
+        let buttons: Vec<Value> = rows
+            .iter()
+            .flat_map(|r| r["buttons"].as_array().unwrap().clone())
+            .collect();
+        assert_eq!(buttons.len(), 4, "4 个状态按钮，每排 2 个、排成两排");
+        assert_eq!(rows.len(), 2, "每排 2 个");
         assert_eq!(buttons[0]["action"]["data"], "部落状态#ABC#0");
         assert_eq!(buttons[1]["action"]["data"], "部落状态#ABC#1");
         assert_eq!(buttons[2]["action"]["data"], "部落状态#ABC#2");
@@ -2006,9 +2006,9 @@ mod tests {
             .flat_map(|r| r["buttons"].as_array().unwrap())
             .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
             .collect();
-        // 菜单最多两排（10 个按钮），多出来的指令翻页展示
+        // 每排 2 个按钮、最多 5 排（10 个），多出来的指令翻页展示
         assert!(admin_labels.len() <= Handler::MENU_PAGE_SIZE);
-        assert!(admin_kb["content"]["rows"].as_array().unwrap().len() <= 2);
+        assert!(admin_kb["content"]["rows"].as_array().unwrap().len() <= 5);
         assert!(admin[0].render(false).unwrap().contains("下一页"));
         assert!(
             admin_labels.iter().any(|l| l == "部落开战"),
