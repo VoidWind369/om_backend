@@ -622,6 +622,29 @@ const FREE_TEXT_PREFIXES: &[&str] = &[
     "添加管理#",
 ];
 
+/// 从一段里取指令本体：第一个空白分隔的词，加上后续「空白 + `#`」开头的参数。
+///
+/// QQ 文字链的预输入指令后面**固定带一个空格**，用户补对手标签时会发成
+/// `部落对战#xxx #qwerty`。若只取第一个词，`#qwerty` 会被当成段尾杂字丢掉，
+/// 对手标签丢失 → 登记失败。这里把这类 `#` 参数拼回指令（`compact` 会去掉
+/// 中间空白），遇到「空白 + 非 `#`」（如「谢谢」）仍是杂字，照旧截掉。
+fn command_token(trimmed: &str) -> String {
+    let mut words = trimmed.split_whitespace();
+    let mut out = String::new();
+    if let Some(first) = words.next() {
+        out.push_str(first);
+    }
+    for word in words {
+        // 全角 # 与「井」也认，parse 的 compact/readable 会归一成半角 #
+        if matches!(word.chars().next(), Some('#' | '＃' | '井')) {
+            out.push_str(word);
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 /// 解析一条消息里的**所有**指令。
 ///
 /// 单条消息时与 `parse` 完全一致；连发多条时按指令边界切开，逐条解析。
@@ -642,7 +665,7 @@ pub fn parse_all(raw: &str) -> Vec<Command> {
             if FREE_TEXT_PREFIXES.iter().any(|p| trimmed.starts_with(p)) {
                 parse(trimmed)
             } else {
-                parse(trimmed.split_whitespace().next().unwrap_or(""))
+                parse(&command_token(trimmed))
             }
         })
         .collect()
@@ -994,5 +1017,57 @@ mod tests {
         assert_eq!(commands.len(), 2);
         assert_eq!(commands[0], Command::Unknown);
         assert_eq!(commands[1], Command::ClanInfo { tag: "#ABC".into() });
+    }
+
+    /// 预输入「部落对战#我方标签」后 QQ 固定带一个空格，用户补对手标签
+    /// 发成「部落对战#xxx #qwerty」。`#qwerty` 必须被认成对手标签，
+    /// 不能被当成段尾杂字砍掉——否则对手丢失、登记失败。
+    #[test]
+    fn parse_all_keeps_opponent_tag_after_space() {
+        assert_eq!(
+            parse_all("部落对战#ABC #DEF"),
+            vec![Command::Register {
+                tag: "#ABC".into(),
+                opponent: Some("#DEF".into())
+            }]
+        );
+        // 多个空格也没问题
+        assert_eq!(
+            parse_all("部落对战#ABC   #DEF"),
+            vec![Command::Register {
+                tag: "#ABC".into(),
+                opponent: Some("#DEF".into())
+            }]
+        );
+        // 全角 # / 井 归一
+        assert_eq!(
+            parse_all("部落对战#ABC ＃DEF"),
+            vec![Command::Register {
+                tag: "#ABC".into(),
+                opponent: Some("#DEF".into())
+            }]
+        );
+    }
+
+    /// 只有我方标签、没有对手（用户预输入后没填就发）：opponent 为空，
+    /// 交给后端按本盟匹配，不能报错。段尾的普通杂字仍要截掉。
+    #[test]
+    fn parse_all_trims_trailing_words_but_keeps_hash_args() {
+        // 没有对手标签 → opponent=None，后面跟的「谢谢」是杂字
+        assert_eq!(
+            parse_all("部落对战#ABC 谢谢"),
+            vec![Command::Register {
+                tag: "#ABC".into(),
+                opponent: None
+            }]
+        );
+        // 有对手 + 尾部杂字 → 对手保留，杂字截掉
+        assert_eq!(
+            parse_all("部落对战#ABC #DEF 谢谢"),
+            vec![Command::Register {
+                tag: "#ABC".into(),
+                opponent: Some("#DEF".into())
+            }]
+        );
     }
 }

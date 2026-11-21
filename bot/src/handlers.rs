@@ -954,8 +954,9 @@ impl Handler {
             }
         }
 
-        // 底部说明：告诉用户标签本身可点
+        // 底部说明：告诉用户标签本身可点，以及登记链要补对手标签
         out.push_str("\n\n点击标签查询部落");
+        out.push_str("\n点「登记」后请在空格后补上对手标签（如 #ABC）再发送");
 
         out
     }
@@ -1082,7 +1083,8 @@ mod tests {
                 let session_calls = session_calls_task.clone();
                 let clan_calls = clan_calls_task.clone();
                 tokio::spawn(async move {
-                    // 读到请求头结束
+                    // 读到请求头结束，再按 Content-Length 读完 body
+                    // （登记是 POST form，参数在 body 里，不能只读头）
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 1024];
                     loop {
@@ -1097,7 +1099,26 @@ mod tests {
                             break;
                         }
                     }
-                    let head = String::from_utf8_lossy(&buf).to_string();
+                    let head_end = buf.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+                    let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+                    let content_len = head
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    while buf.len() < head_end + content_len {
+                        let Ok(n) = socket.read(&mut chunk).await else {
+                            break;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+                    let body = String::from_utf8_lossy(&buf[head_end..]).to_string();
                     let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
                     let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
 
@@ -1124,6 +1145,23 @@ mod tests {
                                 "state": "正常",
                                 "create_time": "2024-01-01",
                                 "openid_set": [],
+                            })
+                        }
+                        // 登记（POST form）：把收到的参数原样回显，测试据此断言
+                        // 「部落对战#我方#对手」里的对手标签确实传到了后端
+                        "/record" => {
+                            let opponent_tag = query_value(&body, "opponent_tag");
+                            json!({
+                                "tag": query_value(&body, "tag"),
+                                "my_clan_name": "我方部落",
+                                "opponent_clan": {
+                                    "tag": opponent_tag,
+                                    "name": "对手部落",
+                                    "union": "测试盟"
+                                },
+                                "result": "胜",
+                                "time": 1,
+                                "state": "本盟匹配",
                             })
                         }
                         // 身份列表
@@ -1287,6 +1325,10 @@ mod tests {
         assert!(!out.contains("联盟："), "第二行出现了字段名");
         // 底部说明
         assert!(out.contains("点击标签查询部落"), "底部缺少点击说明");
+        assert!(
+            out.contains("补上对手标签"),
+            "底部缺少『登记后补对手标签』提示"
+        );
     }
 
     /// 每条部落数据的第四行是「登记」文字链，预输入「部落对战#自己标签」。
@@ -1816,6 +1858,29 @@ mod tests {
             session_calls.load(Ordering::SeqCst),
             1,
             "登录态只应换一次，多条指令共用"
+        );
+    }
+
+    /// 端到端：预输入的登记指令后面带空格 + 对手标签
+    /// （「部落对战#xxx #qwerty」），对手标签必须完整传到后端，
+    /// 不能被 parse_all 当成段尾杂字砍掉——否则登记的是本盟匹配，直接错位。
+    #[tokio::test]
+    async fn register_with_spaced_opponent_reaches_backend() {
+        let (base, _session_calls, _clan_calls) = spawn_fake_backend().await;
+        let handler = handler_for_base(&base);
+
+        let replies = handler.handle(&message("部落对战#ABC #DEF")).await;
+        assert_eq!(replies.len(), 1, "登记应回一条消息");
+        let text = replies[0].render(false).unwrap_or_default();
+        // 假后端把收到的 opponent_tag 回显在「对手标签」行里；
+        // 若 #DEF 被截断，这里会是空或后端默认值，测试即失败。
+        assert!(
+            text.contains("**对手标签**：#DEF"),
+            "对手标签应完整传到后端，实际回复：{text}"
+        );
+        assert!(
+            text.contains("**我方标签**：#ABC"),
+            "我方标签不应被对手污染：{text}"
         );
     }
 }
