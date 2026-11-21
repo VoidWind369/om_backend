@@ -633,12 +633,14 @@ const FREE_TEXT_PREFIXES: &[&str] = &[
     "添加管理#",
 ];
 
-/// 从一段里取指令本体：第一个空白分隔的词，加上后续「空白 + `#`」开头的参数。
+/// 从一段里取指令本体：第一个空白分隔的词，加上后续属于参数的词。
 ///
-/// QQ 文字链的预输入指令后面**固定带一个空格**，用户补对手标签时会发成
-/// `部落对战#xxx #qwerty`。若只取第一个词，`#qwerty` 会被当成段尾杂字丢掉，
-/// 对手标签丢失 → 登记失败。这里把这类 `#` 参数拼回指令（`compact` 会去掉
-/// 中间空白），遇到「空白 + 非 `#`」（如「谢谢」）仍是杂字，照旧截掉。
+/// QQ 文字链的预输入指令后面**固定带一个空格**，有两种补参方式：
+/// 1. 本体参数已填、补的参数带 `#`（登记的对手标签 `部落对战#xxx #qwerty`）；
+/// 2. 本体以 `#` 结尾、参数还空着，补的参数不带 `#`（查询 `查询部落# ABC`）。
+///
+/// 两种都要把参数接回指令（`compact` 会去掉中间空白）；遇到「空白 + 非 #」
+/// 且本体参数已填时，仍当杂字截掉（如 `查询部落#ABC 谢谢`）。
 fn command_token(trimmed: &str) -> String {
     let mut words = trimmed.split_whitespace();
     let mut out = String::new();
@@ -646,12 +648,18 @@ fn command_token(trimmed: &str) -> String {
         out.push_str(first);
     }
     for word in words {
-        // 全角 # 与「井」也认，parse 的 compact/readable 会归一成半角 #
+        // 以 # 开头的词永远是参数（登记对手标签那种，`#qwerty`）
         if matches!(word.chars().next(), Some('#' | '＃' | '井')) {
             out.push_str(word);
-        } else {
-            break;
+            continue;
         }
+        // 本体以 # 结尾 = 参数槽空着，紧跟的第一个非 # 词是用户补的参数
+        if matches!(out.chars().last(), Some('#' | '＃' | '井')) {
+            out.push_str(word);
+            continue;
+        }
+        // 本体参数已填，非 # 词是段尾杂字，截掉
+        break;
     }
     out
 }
@@ -1149,5 +1157,38 @@ mod tests {
                 opponent: Some("#DEF".into())
             }]
         );
+    }
+
+    /// 查询类指令的预输入是「查询部落#」（本体带 #、参数空），系统强制加空格后
+    /// 用户补的参数不带 #（如「查询部落# ABC」）。这个参数必须接回指令，
+    /// 不能被当成段尾杂字砍掉——否则标签丢失，查询退化成用法提示。
+    #[test]
+    fn parse_all_keeps_query_arg_after_prefill_space() {
+        assert_eq!(
+            parse_all("查询部落# ABC"),
+            vec![Command::ClanInfo { tag: "#ABC".into() }]
+        );
+        assert_eq!(
+            parse_all("查询身份# 1042"),
+            vec![Command::QueryIdentity {
+                id: "1042".into(),
+                page: None
+            }]
+        );
+        // 多个空格也认
+        assert_eq!(
+            parse_all("查询部落#   ABC"),
+            vec![Command::ClanInfo { tag: "#ABC".into() }]
+        );
+        // 参数补上后，再跟的杂字不能串进标签
+        assert_eq!(
+            parse_all("查询部落# ABC 谢谢"),
+            vec![Command::ClanInfo { tag: "#ABC".into() }]
+        );
+        // 预输入后没补参数就发 → 仍是用法提示，不误判
+        assert!(matches!(
+            parse_all("查询部落# ")[0],
+            Command::Invalid { .. }
+        ));
     }
 }
