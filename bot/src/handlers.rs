@@ -928,6 +928,14 @@ impl Handler {
                     result
                 ));
             }
+
+            // 第四行：本行的「登记」按钮，预输入「部落对战#自己标签」。
+            // 用正文文字链而非底部 keyboard——按钮只能堆在消息最底部，
+            // 20 个部落各一个登记按钮会扎成一团，文字链能落在每行末尾。
+            let register = Self::register_link(item, is_group);
+            if !register.is_empty() {
+                out.push_str(&format!("{register}\n"));
+            }
         }
 
         if total_pages > 1 {
@@ -961,6 +969,22 @@ impl Handler {
         } else {
             // show 是用户在消息里看到的可点击文字，这里就是部落标签本身
             cmd_link(&format!("查询部落#{tag}"), &format!("#{tag}"), is_group)
+        }
+    }
+
+    /// 某行部落的「登记」文字链：点击预输入 `部落对战#自己标签`，
+    /// 用户补上对手标签即可登记本轮对战。对手由用户填，标签只带自己的。
+    /// 标签为空时不生成（避免发出「部落对战#」这种无效指令）。
+    fn register_link(item: &Value, is_group: bool) -> String {
+        let tag = piece(item, "/tag")
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_string();
+        if tag.is_empty() {
+            String::new()
+        } else {
+            cmd_link(&format!("部落对战#{tag}"), "登记", is_group)
         }
     }
 }
@@ -1263,6 +1287,120 @@ mod tests {
         assert!(!out.contains("联盟："), "第二行出现了字段名");
         // 底部说明
         assert!(out.contains("点击标签查询部落"), "底部缺少点击说明");
+    }
+
+    /// 每条部落数据的第四行是「登记」文字链，预输入「部落对战#自己标签」。
+    /// 关键约束：不能扎堆到底部 keyboard——每条各自带自己的标签，用正文链落在行内。
+    #[test]
+    fn me_entry_has_register_link_with_own_tag() {
+        let data = json!({
+            "openid": {
+                "id": 42,
+                "user": [
+                    {
+                        "name": "部落甲",
+                        "tag": "#AAA111",
+                        "state": "正常",
+                        "union": "橘盟互刷",
+                        "now_record": {
+                            "state": "本盟匹配",
+                            "result": "胜",
+                            "opponent_clan": { "tag": "#ZZZ999" }
+                        }
+                    },
+                    {
+                        "name": "部落乙",
+                        "tag": "#BBB222",
+                        "state": "正常",
+                        "union": "互刷Z盟",
+                        "now_record": null
+                    }
+                ]
+            }
+        });
+
+        // 单聊：cmd-enter，指令里的 # 编码成 %23
+        let out = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
+        assert_eq!(
+            out.matches("show=\"登记\"").count(),
+            2,
+            "每条部落各一个登记链，不扎堆"
+        );
+        assert!(
+            out.contains("text=\"部落对战%23AAA111\" show=\"登记\""),
+            "第一条登记链应预输入自己的标签"
+        );
+        assert!(
+            out.contains("text=\"部落对战%23BBB222\" show=\"登记\""),
+            "第二条登记链应预输入自己的标签（不是第一条的）"
+        );
+        assert!(
+            !out.contains("部落对战%23ZZZ999"),
+            "不该用对手标签当登记标签"
+        );
+
+        // 第四行：部落名 → 标签行 → 对战信息 → 登记（有 now_record 的条）
+        let lines: Vec<&str> = out.lines().collect();
+        let name_idx = lines
+            .iter()
+            .position(|line| line.contains("部落甲"))
+            .unwrap();
+        assert!(lines[name_idx + 1].contains("show=\"#AAA111\""));
+        assert!(lines[name_idx + 2].contains("本轮对战"));
+        assert!(
+            lines[name_idx + 3].contains("show=\"登记\""),
+            "登记应在对战信息之后独占一行：{}",
+            lines[name_idx + 3]
+        );
+
+        // 无 now_record 的条：部落名 → 标签行 → 登记（第三行）
+        let name2_idx = lines
+            .iter()
+            .position(|line| line.contains("部落乙"))
+            .unwrap();
+        assert!(
+            lines[name2_idx + 2].contains("show=\"登记\""),
+            "无对战记录的条登记紧跟标签行"
+        );
+
+        // 点击后发出的指令要能被解析成登记，标签就是自己的、对手留空
+        assert_eq!(
+            crate::command::parse("部落对战#AAA111"),
+            Command::Register {
+                tag: "#AAA111".into(),
+                opponent: None
+            }
+        );
+
+        // 群聊：改 cmd-input（点击填入输入框，用户再补对手标签）
+        let group = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", true);
+        assert_eq!(
+            group.matches("show=\"登记\"").count(),
+            2,
+            "群聊也是每条各一个登记链"
+        );
+        assert!(
+            group.contains("<qqbot-cmd-input text=\"部落对战%23AAA111\" show=\"登记\" />"),
+            "群聊登记链应为 cmd-input（点击填入输入框）"
+        );
+        assert!(
+            group.contains("<qqbot-cmd-input text=\"部落对战%23BBB222\" show=\"登记\" />"),
+            "群聊第二条也应带自己的标签"
+        );
+    }
+
+    /// 标签为空的部落不生成登记链——避免发出「部落对战#」这种无效指令。
+    #[test]
+    fn me_entry_without_tag_has_no_register_link() {
+        let data = json!({
+            "openid": {
+                "id": 42,
+                "user": [{ "name": "无标签部落", "tag": "", "state": "正常", "union": "" }]
+            }
+        });
+        let out = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
+        assert!(!out.contains("show=\"登记\""), "空标签不该生成登记链");
+        assert!(!out.contains("部落对战"), "空标签不该出现登记指令");
     }
 
     /// 「查询身份#身份号」走的是 /qq/one?id=，返回结构与「我的身份」相同，
