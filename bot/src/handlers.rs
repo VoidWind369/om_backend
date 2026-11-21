@@ -79,7 +79,10 @@ impl Handler {
                 }
                 Command::ClanInfo { tag } => {
                     let result = match self.backend.clan(tag).await {
-                        Ok(data) => vec![Reply::text(self.render_clan(&data, is_group))],
+                        Ok(data) => vec![Reply::with_buttons(
+                            self.render_clan(&data, is_group),
+                            Self::clan_state_buttons(&data),
+                        )],
                         Err(err) => self.fail(err),
                     };
                     replies.extend(result);
@@ -781,6 +784,33 @@ impl Handler {
         }
 
         out
+    }
+
+    /// 查询部落回复底部的「修改部落状态」按钮：正常/冻结/寄生虫/未加盟。
+    ///
+    /// 状态码与后端 `clan_status_label` / `部落状态#标签#编号` 完全一致。
+    /// 指令里的标签不带 `#`，`command::parse` 会统一补上（与 register_buttons 同）。
+    /// 标签为空时不生成按钮，避免发「部落状态##1」这种无效指令。
+    fn clan_state_buttons(data: &Value) -> Vec<Button> {
+        const STATES: [(&str, &str); 4] = [
+            ("正常", "0"),
+            ("冻结", "1"),
+            ("寄生虫", "2"),
+            ("未加盟", "3"),
+        ];
+
+        let tag = piece(data, "/tag")
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_string();
+        if tag.is_empty() {
+            return Vec::new();
+        }
+        STATES
+            .iter()
+            .map(|(label, code)| Button::new(*label, format!("部落状态#{tag}#{code}")))
+            .collect()
     }
 
     fn render_clan(&self, data: &Value, is_group: bool) -> String {
@@ -1503,6 +1533,74 @@ mod tests {
         // 没有对手时只挂我方按钮，不生成空指令
         let no_opponent = json!({ "tag": "#ABC", "opponent_clan": { "tag": "" } });
         assert_eq!(Handler::register_buttons(&no_opponent).len(), 1);
+    }
+
+    /// 查询部落回复底部挂 4 个「修改部落状态」按钮，点出来的是合法 SetState 指令
+    #[test]
+    fn clan_state_buttons_dispatch_to_set_state() {
+        let data = json!({ "tag": "#ABC", "name": "测试部落" });
+        let buttons = Handler::clan_state_buttons(&data);
+
+        assert_eq!(buttons.len(), 4, "应有正常/冻结/寄生虫/未加盟四个按钮");
+        let expected = [
+            ("正常", "0"),
+            ("冻结", "1"),
+            ("寄生虫", "2"),
+            ("未加盟", "3"),
+        ];
+        for (button, (label, code)) in buttons.iter().zip(expected.iter()) {
+            assert_eq!(button.label, *label);
+            assert_eq!(button.command, format!("部落状态#ABC#{code}"));
+            // 按钮点出来的指令必须能解析成「修改状态」，标签补 #、状态编号不丢
+            assert_eq!(
+                command::parse(&button.command),
+                Command::SetState {
+                    tag: "#ABC".into(),
+                    state: (*code).into(),
+                },
+                "按钮指令解析错误：{}",
+                button.command
+            );
+        }
+    }
+
+    /// 标签为空时不生成按钮，避免发出「部落状态##1」这种无效指令
+    #[test]
+    fn clan_state_buttons_skip_empty_tag() {
+        for tag in ["", "#"] {
+            let data = json!({ "tag": tag, "name": "X" });
+            assert!(
+                Handler::clan_state_buttons(&data).is_empty(),
+                "标签为 {tag:?} 时不该生成按钮"
+            );
+        }
+        // 带空格的标签应被清理
+        let spaced = json!({ "tag": "  #ABC  ", "name": "X" });
+        let buttons = Handler::clan_state_buttons(&spaced);
+        assert_eq!(buttons.len(), 4);
+        assert_eq!(buttons[0].command, "部落状态#ABC#0");
+    }
+
+    /// 端到端：查部落这条指令的回复确实带着 4 个状态按钮（挂在中控 bot 的 keyboard 上）
+    #[tokio::test]
+    async fn clan_query_reply_carries_state_buttons() {
+        let (base, _session_calls, _clan_calls) = spawn_fake_backend().await;
+        let handler = handler_for_base(&base);
+
+        let replies = handler.handle(&message("查询部落#ABC")).await;
+        assert_eq!(replies.len(), 1);
+        let keyboard = replies[0].keyboard(false).expect("查部落回复应带按钮");
+        let rows = keyboard["content"]["rows"].as_array().unwrap();
+        let buttons = rows[0]["buttons"].as_array().unwrap();
+        assert_eq!(
+            buttons.len(),
+            4,
+            "4 个状态按钮应排在同一行（每行最多 5 个）"
+        );
+        assert_eq!(buttons[0]["action"]["data"], "部落状态#ABC#0");
+        assert_eq!(buttons[1]["action"]["data"], "部落状态#ABC#1");
+        assert_eq!(buttons[2]["action"]["data"], "部落状态#ABC#2");
+        assert_eq!(buttons[3]["action"]["data"], "部落状态#ABC#3");
     }
 
     /// 一条消息里连点两个标签（QQ 会用空格拼成一条消息）：

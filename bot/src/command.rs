@@ -923,6 +923,29 @@ mod tests {
         assert_eq!(parse_all("查询部落#ABC 查询部落#DEF 查询部落#GHI").len(), 3);
     }
 
+    /// 状态按钮发出来的指令（部落状态#标签#编号）连点时也要各自切开：
+    /// 每条指令本身含两个 #，不能被切成一个标签+杂字。
+    #[test]
+    fn parse_all_splits_state_button_commands() {
+        assert_eq!(
+            parse_all("部落状态#ABC#1 部落状态#ABC#2 部落状态#ABC#0"),
+            vec![
+                Command::SetState {
+                    tag: "#ABC".into(),
+                    state: "1".into()
+                },
+                Command::SetState {
+                    tag: "#ABC".into(),
+                    state: "2".into()
+                },
+                Command::SetState {
+                    tag: "#ABC".into(),
+                    state: "0".into()
+                },
+            ]
+        );
+    }
+
     /// 标签不能被下一条指令的字吃掉：旧实现 `compact()` 去掉所有空白后
     /// 得到 `查询部落#ABC查询部落#DEF`，标签会算成 `#ABC查询部落`。
     #[test]
