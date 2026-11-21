@@ -77,12 +77,12 @@ impl Handler {
                     replies.extend(self.menu());
                     continue;
                 }
-                Command::AdminMenu { page } => {
-                    replies.extend(self.admin_menu(*page));
+                Command::AdminMenu => {
+                    replies.extend(self.admin_menu());
                     continue;
                 }
-                Command::MemberMenu { page } => {
-                    replies.extend(self.member_menu(*page));
+                Command::MemberMenu => {
+                    replies.extend(self.member_menu());
                     continue;
                 }
                 // 用法提示纯本地生成，不需要身份/后端：免登录直接回，
@@ -174,32 +174,30 @@ impl Handler {
     /// 指令主菜单：markdown 正文 + 可交互按钮。
     ///
     /// 两大类（管理指令 / 成员指令）各是一个按钮，点击进二级菜单；
-    /// 辅助类指令不属于任何大类，直接挂在主菜单上。
-    /// 主菜单：两大类 + 辅助类共 4 个按钮，每排 2 个、共两排。全部无参，点击直接发送。
+    /// 辅助类指令不属于任何大类，直接挂在主菜单上，正文逐条列出说明。
+    /// 主菜单 4 个按钮，一排放下；全部无参，点击直接发送。
     fn menu(&self) -> Vec<Reply> {
         let mut buttons: Vec<Button> = vec![
             Button::new("管理指令", "管理指令"),
             Button::new("成员指令", "成员指令"),
         ];
         buttons.extend(Self::command_buttons(command::ASSIST_COMMANDS));
-        vec![Reply::with_buttons(
-            "## 指令菜单\n\n选择类别查看指令，或直接使用辅助功能。",
-            buttons,
-        )]
+
+        let mut content = String::from(
+            "## 指令菜单\n\n点击下方按钮查看分类，或直接使用辅助功能。\n\n**辅助指令**\n",
+        );
+        content.push_str(&Self::command_lines(command::ASSIST_COMMANDS));
+        vec![Reply::with_buttons(content, buttons)]
     }
 
-    /// 每条菜单消息最多 5 排（每排 2 个、合计 10 个按钮），多出来的指令分页展示。
-    /// 翻页用正文文字链，不占按钮名额。
-    const MENU_PAGE_SIZE: usize = 10;
-
-    /// 把 (按钮文字, 指令) 列表转成按钮。
+    /// 把 (按钮文字, 指令, 说明) 列表转成按钮。
     ///
     /// 带参指令（形如 `添加部落#`）用 `Button::fill`：点击只把指令填入输入框，
     /// 用户补全参数再发送；无参指令用 `Button::new`：点击直接发送。
-    fn command_buttons(items: &[(&str, &str)]) -> Vec<Button> {
+    fn command_buttons(items: &[(&str, &str, &str)]) -> Vec<Button> {
         items
             .iter()
-            .map(|(label, cmd)| {
+            .map(|(label, cmd, _)| {
                 if cmd.ends_with('#') {
                     Button::fill(*label, *cmd)
                 } else {
@@ -209,40 +207,35 @@ impl Handler {
             .collect()
     }
 
-    /// 分类菜单通用渲染：切页 + 翻页文字链。
-    fn paged_menu(title: &str, prefix: &str, items: &[(&str, &str)], page: usize) -> Vec<Reply> {
-        let pages = items.len().div_ceil(Self::MENU_PAGE_SIZE).max(1);
-        let page = page.clamp(1, pages);
-        let start = (page - 1) * Self::MENU_PAGE_SIZE;
-        let end = (start + Self::MENU_PAGE_SIZE).min(items.len());
-        let buttons = Self::command_buttons(&items[start..end]);
+    /// 说明文本排版：每条一行 `**指令** — 说明`，逐行对齐，不扎堆。
+    fn command_lines(items: &[(&str, &str, &str)]) -> String {
+        items
+            .iter()
+            .map(|(label, _, desc)| format!("**{label}** — {desc}\n"))
+            .collect()
+    }
 
-        let mut content = format!(
-            "## {title}（{page}/{pages}）\n\n点击下方按钮；带参指令会填入输入框，补全参数后发送。"
+    /// 分类菜单通用渲染：正文逐条列说明 + 一页放下全部按钮。
+    ///
+    /// 每排 5 个、最多 5 排（25 个按钮上限），管理 20 / 成员 8 都没到上限，
+    /// 所以不分页；哪天真超过 25 个，应改用正文文字链而不是加页。
+    fn category_menu(title: &str, items: &[(&str, &str, &str)]) -> Vec<Reply> {
+        let buttons = Self::command_buttons(items);
+        let content = format!(
+            "## {title}\n\n点击下方按钮，带参指令会填入输入框，补全参数后发送。\n\n{}\n",
+            Self::command_lines(items)
         );
-        if page > 1 {
-            content.push_str(&format!(
-                "\n\n{}",
-                cmd_link(&format!("{prefix}#{}", page - 1), "上一页", false)
-            ));
-        }
-        if page < pages {
-            content.push_str(&format!(
-                "\n\n{}",
-                cmd_link(&format!("{prefix}#{}", page + 1), "下一页", false)
-            ));
-        }
         vec![Reply::with_buttons(content, buttons)]
     }
 
-    /// 管理指令二级菜单：每排 2 个、最多 5 排一页，多出来的翻页
-    fn admin_menu(&self, page: usize) -> Vec<Reply> {
-        Self::paged_menu("管理指令", "管理指令", command::ADMIN_COMMANDS, page)
+    /// 管理指令二级菜单：20 个按钮一页放下，正文带说明
+    fn admin_menu(&self) -> Vec<Reply> {
+        Self::category_menu("管理指令", command::ADMIN_COMMANDS)
     }
 
-    /// 成员指令二级菜单：每排 2 个、最多 5 排一页，多出来的翻页
-    fn member_menu(&self, page: usize) -> Vec<Reply> {
-        Self::paged_menu("成员指令", "成员指令", command::MEMBER_COMMANDS, page)
+    /// 成员指令二级菜单：8 个按钮一页放下，正文带说明
+    fn member_menu(&self) -> Vec<Reply> {
+        Self::category_menu("成员指令", command::MEMBER_COMMANDS)
     }
 
     /// 对战日记：后端只给数据，机器人本地渲染 PNG 后二进制直传
@@ -275,8 +268,8 @@ impl Handler {
     async fn execute(&self, command: &Command, token: &str, qq: &str, is_group: bool) -> Vec<Reply> {
         match command {
             Command::Menu
-            | Command::AdminMenu { .. }
-            | Command::MemberMenu { .. }
+            | Command::AdminMenu
+            | Command::MemberMenu
             | Command::ClanInfo { .. }
             | Command::Diary { .. }
             | Command::Login => Vec::new(),
@@ -1852,8 +1845,8 @@ mod tests {
             .iter()
             .flat_map(|r| r["buttons"].as_array().unwrap().clone())
             .collect();
-        assert_eq!(buttons.len(), 4, "4 个状态按钮，每排 2 个、排成两排");
-        assert_eq!(rows.len(), 2, "每排 2 个");
+        assert_eq!(buttons.len(), 4, "4 个状态按钮");
+        assert_eq!(rows.len(), 1, "每排 5 个，4 个一排放下");
         assert_eq!(buttons[0]["action"]["data"], "部落状态#ABC#0");
         assert_eq!(buttons[1]["action"]["data"], "部落状态#ABC#1");
         assert_eq!(buttons[2]["action"]["data"], "部落状态#ABC#2");
@@ -1997,19 +1990,24 @@ mod tests {
     fn submenus_list_only_their_own_commands() {
         let handler = handler_touching_unreachable_backend();
 
-        let admin = handler.admin_menu(1);
+        let admin = handler.admin_menu();
         let admin_kb = admin[0].keyboard(false).unwrap();
-        let admin_labels: Vec<String> = admin_kb["content"]["rows"]
-            .as_array()
-            .unwrap()
+        let admin_rows = admin_kb["content"]["rows"].as_array().unwrap();
+        let admin_labels: Vec<String> = admin_rows
             .iter()
             .flat_map(|r| r["buttons"].as_array().unwrap())
             .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
             .collect();
-        // 每排 2 个按钮、最多 5 排（10 个），多出来的指令翻页展示
-        assert!(admin_labels.len() <= Handler::MENU_PAGE_SIZE);
-        assert!(admin_kb["content"]["rows"].as_array().unwrap().len() <= 5);
-        assert!(admin[0].render(false).unwrap().contains("下一页"));
+        // 20 个按钮一页放下：每排 5 个、4 排，不分页
+        assert_eq!(admin_labels.len(), command::ADMIN_COMMANDS.len());
+        assert_eq!(admin_rows.len(), 4, "每排 5 个，20 个排 4 排");
+        for row in admin_rows {
+            assert_eq!(row["buttons"].as_array().unwrap().len(), 5, "每排 5 个");
+        }
+        assert!(
+            !admin[0].render(false).unwrap().contains("下一页"),
+            "不该分页"
+        );
         assert!(
             admin_labels.iter().any(|l| l == "部落开战"),
             "管理类应含部落开战"
@@ -2019,7 +2017,7 @@ mod tests {
             "登记属于成员类"
         );
 
-        let member = handler.member_menu(1);
+        let member = handler.member_menu();
         let member_labels: Vec<String> = member[0].keyboard(false).unwrap()["content"]["rows"]
             .as_array()
             .unwrap()
@@ -2027,7 +2025,7 @@ mod tests {
             .flat_map(|r| r["buttons"].as_array().unwrap())
             .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
             .collect();
-        assert!(member_labels.len() <= Handler::MENU_PAGE_SIZE);
+        assert_eq!(member_labels.len(), command::MEMBER_COMMANDS.len());
         assert!(
             member_labels.iter().any(|l| l == "部落对战"),
             "成员类应含登记"
@@ -2041,46 +2039,46 @@ mod tests {
         assert!(!member_labels.iter().any(|l| l == "查权限编号"));
     }
 
-    /// 全部分类指令（含翻页后的每一页）合起来仍恰好是完整的分类表，
-    /// 且带参按钮只填输入框、无参按钮单聊直接发送。
+    /// 全部指令一页放下（不分页），按钮带参只填输入框、无参单聊直接发送，
+    /// 且正文每条指令的说明文本都跟上。
     #[test]
-    fn menu_pages_cover_all_commands_and_only_no_arg_buttons_enter() {
+    fn menu_covers_all_commands_with_descriptions_and_correct_enter() {
         let handler = handler_touching_unreachable_backend();
-        for (prefix, items) in [
+        for (label, items) in [
             ("管理指令", command::ADMIN_COMMANDS),
             ("成员指令", command::MEMBER_COMMANDS),
         ] {
-            let pages = items.len().div_ceil(Handler::MENU_PAGE_SIZE);
-            let mut seen = Vec::new();
-            for page in 1..=pages {
-                let replies = if prefix == "管理指令" {
-                    handler.admin_menu(page)
-                } else {
-                    handler.member_menu(page)
-                };
-                let kb = replies[0].keyboard(false).unwrap();
-                let buttons: Vec<Value> = kb["content"]["rows"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .flat_map(|r| r["buttons"].as_array().unwrap().clone())
-                    .collect();
-                for button in buttons {
-                    let label = button["render_data"]["label"].as_str().unwrap();
-                    seen.push(label.to_string());
-                    let cmd = button["action"]["data"].as_str().unwrap();
-                    let has_enter = button["action"].get("enter").is_some();
-                    assert_eq!(
-                        has_enter,
-                        !cmd.ends_with('#'),
-                        "{prefix}按钮「{label}」({cmd}) 的直接发送标志不对"
-                    );
-                }
-            }
-            for (label, _) in items {
+            let replies = if label == "管理指令" {
+                handler.admin_menu()
+            } else {
+                handler.member_menu()
+            };
+            assert_eq!(replies.len(), 1, "{label}应一页放下，不分页");
+            let content = replies[0].render(false).unwrap();
+            assert!(!content.contains("下一页"), "{label}不该有翻页");
+            let kb = replies[0].keyboard(false).unwrap();
+            let buttons: Vec<Value> = kb["content"]["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|r| r["buttons"].as_array().unwrap().clone())
+                .collect();
+            assert_eq!(buttons.len(), items.len(), "{label}按钮数应等于指令数");
+            for (button, (name, cmd, desc)) in buttons.iter().zip(items.iter()) {
+                let shown = button["render_data"]["label"].as_str().unwrap();
+                assert_eq!(shown, *name, "{label}按钮文字错位");
+                let sent = button["action"]["data"].as_str().unwrap();
+                assert_eq!(sent, *cmd, "{label}按钮指令错位");
+                let has_enter = button["action"].get("enter").is_some();
+                assert_eq!(
+                    has_enter,
+                    !cmd.ends_with('#'),
+                    "{label}按钮「{name}」enter 标志不对"
+                );
+                // 说明文本逐条进正文
                 assert!(
-                    seen.iter().any(|s| s == label),
-                    "{prefix}分页后漏了「{label}」"
+                    content.contains(&format!("**{name}** — {desc}")),
+                    "{label}正文缺「{name}」的说明"
                 );
             }
         }
@@ -2090,19 +2088,14 @@ mod tests {
     /// 裸参/辅助指令解析成具体 Command，绝不能落到 Unknown 被静默忽略。
     #[test]
     fn menu_buttons_all_dispatch_to_a_response() {
-        assert_eq!(command::parse("管理指令"), Command::AdminMenu { page: 1 });
-        assert_eq!(command::parse("成员指令"), Command::MemberMenu { page: 1 });
-        assert_eq!(command::parse("管理指令#2"), Command::AdminMenu { page: 2 });
-        assert_eq!(
-            command::parse("成员指令#2"),
-            Command::MemberMenu { page: 2 }
-        );
+        assert_eq!(command::parse("管理指令"), Command::AdminMenu);
+        assert_eq!(command::parse("成员指令"), Command::MemberMenu);
         for (group, items) in [
             ("辅助", command::ASSIST_COMMANDS),
             ("管理", command::ADMIN_COMMANDS),
             ("成员", command::MEMBER_COMMANDS),
         ] {
-            for (label, cmd) in items {
+            for (label, cmd, _) in items {
                 let parsed = command::parse(cmd);
                 // 带 # 的按钮应返回用法提示，其余应解析成具体指令；两者都必须有响应
                 assert!(

@@ -97,16 +97,15 @@ impl Reply {
         }
     }
 
-    /// 官方 `keyboard` 字段：每排 2 个按钮，最多 5 排（合计 10 个）。
+    /// 官方 `keyboard` 字段：每排 5 个，最多 5 排（合计 25 个按钮）。
     ///
-    /// 菜单按钮不能扎堆：一排只放 2 个，纵向排开。超过 5 排就是配置错误，
-    /// 直接截断会静默吞掉指令，这里用 debug_assert 让测试立刻暴露
-    /// （release 下仍截断，避免平台报错）。
+    /// 这是平台硬上限；超过 25 个的指令不该再塞按钮，要改用正文文字链
+    /// （`cmd_link` 不受此限制）。这里用 debug_assert 让测试立刻暴露配置错误。
     /// `enter` 仅单聊可用（官方限制）：只有无参指令（`direct=true`）才直接发送；
     /// 带参指令点了只把指令填进输入框，用户补完参数再发。
     /// `permission.type=2` = 所有人可点。
     pub fn keyboard(&self, is_group: bool) -> Option<Value> {
-        const PER_ROW: usize = 2;
+        const PER_ROW: usize = 5;
         const MAX_ROWS: usize = 5;
         const MAX_BUTTONS: usize = PER_ROW * MAX_ROWS;
 
@@ -119,7 +118,7 @@ impl Reply {
         }
         debug_assert!(
             buttons.len() <= MAX_BUTTONS,
-            "keyboard 最多 5 排、每排 2 个（10 个按钮），当前 {} 个",
+            "keyboard 最多 5 排、每排 5 个（25 个按钮），当前 {} 个；超出请改用文字链",
             buttons.len()
         );
 
@@ -414,7 +413,7 @@ mod tests {
     }
 
     #[test]
-    fn keyboard_wraps_every_two_buttons_and_ids_stay_unique() {
+    fn keyboard_wraps_every_five_buttons_and_ids_stay_unique() {
         let buttons: Vec<Button> = (1..=10)
             .map(|i| Button::fill("查询部落", format!("查询部落#TAG{i:03}")))
             .collect();
@@ -422,10 +421,9 @@ mod tests {
             .keyboard(false)
             .unwrap();
         let rows = kb["content"]["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 5, "10 个按钮排成 5 排");
-        for row in rows {
-            assert_eq!(row["buttons"].as_array().unwrap().len(), 2, "每排 2 个");
-        }
+        assert_eq!(rows.len(), 2, "10 个按钮排 2 排");
+        assert_eq!(rows[0]["buttons"].as_array().unwrap().len(), 5);
+        assert_eq!(rows[1]["buttons"].as_array().unwrap().len(), 5);
 
         let mut ids = Vec::new();
         for row in rows {
