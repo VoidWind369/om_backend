@@ -173,40 +173,46 @@ impl Handler {
 
     /// 指令主菜单：markdown 正文文字链，两大类 + 辅助类逐条列出。
     ///
-    /// 按钮受 QQ 平台 5 排上限限制，指令菜单一律用正文文字链（不受行数限制）：
-    /// 每条一行「指令 — 说明」，说明紧跟指令，不分离、不扎堆。
-    /// 点击指令填入输入框，用户补完参数再发送。
+    /// 一律用正文文字链（不受键盘行数限制）：每条一行「序号. 指令 — 说明」，
+    /// 说明紧跟指令、不分离、不扎堆；分类与辅助用小标题分区，编号连续。
     fn menu(&self) -> Vec<Reply> {
         let mut content = String::from(
-            "## 指令菜单\n\n点击下方指令填入输入框，补全参数后发送。\n\n",
+            "## 指令菜单\n\n点击指令填入输入框，补全参数后发送。\n\n### 指令分类\n",
         );
         content.push_str(&format!(
-            "{} — 改动数据 / 管理信息（{} 条）\n",
+            "1. {} — 改动数据 / 管理信息（{} 条）\n",
             cmd_link("管理指令", "管理指令", false),
             command::ADMIN_COMMANDS.len()
         ));
         content.push_str(&format!(
-            "{} — 登记 + 日常查询（{} 条）\n",
+            "2. {} — 登记 + 日常查询（{} 条）\n",
             cmd_link("成员指令", "成员指令", false),
             command::MEMBER_COMMANDS.len()
         ));
-        content.push_str(&Self::command_link_lines(command::ASSIST_COMMANDS));
+        content.push_str("\n### 辅助功能\n");
+        content.push_str(&Self::command_link_lines(command::ASSIST_COMMANDS, 3));
+        content.push_str("\n***");
         vec![Reply::text(content)]
     }
 
-    /// 正文文字链排版：每条一行「指令 — 说明」，说明紧跟指令，逐行对齐。
-    fn command_link_lines(items: &[(&str, &str, &str)]) -> String {
+    /// 正文文字链排版：每条一行「序号. 指令 — 说明」，说明紧跟指令、逐行对齐。
+    /// `start` 是起始编号，让主菜单的分类与辅助编号连续。
+    fn command_link_lines(items: &[(&str, &str, &str)], start: usize) -> String {
         items
             .iter()
-            .map(|(label, cmd, desc)| format!("{} — {desc}\n", cmd_link(cmd, label, false)))
+            .enumerate()
+            .map(|(i, (label, cmd, desc))| {
+                format!("{}. {} — {desc}\n", start + i, cmd_link(cmd, label, false))
+            })
             .collect()
     }
 
-    /// 分类菜单：正文文字链逐条列，说明紧跟指令，不用底部按钮（不扎堆）。
+    /// 分类菜单：正文文字链编号列表，说明紧跟指令，不用底部按钮（不扎堆）。
     fn category_menu(title: &str, items: &[(&str, &str, &str)]) -> Vec<Reply> {
         let content = format!(
-            "## {title}\n\n点击下方指令填入输入框，补全参数后发送。\n\n{}",
-            Self::command_link_lines(items)
+            "## {title}\n\n共 {} 条，点击指令填入输入框，补全参数后发送。\n\n{}\n***",
+            items.len(),
+            Self::command_link_lines(items, 1)
         );
         vec![Reply::text(content)]
     }
@@ -1957,6 +1963,22 @@ mod tests {
                 "主菜单缺「{cmd}」文字链"
             );
         }
+        // 美化元素：分区小标题 + 连续编号 + 分割线收尾
+        assert!(content.contains("### 指令分类"), "缺分类分区标题");
+        assert!(content.contains("### 辅助功能"), "缺辅助分区标题");
+        assert!(
+            content.contains(&format!("1. {}", cmd_link("管理指令", "管理指令", false))),
+            "管理指令应编号 1"
+        );
+        assert!(
+            content.contains(&format!("2. {}", cmd_link("成员指令", "成员指令", false))),
+            "成员指令应编号 2"
+        );
+        assert!(
+            content.contains(&format!("3. {}", cmd_link("登录", "登录", false))),
+            "辅助类编号应从 3 连续"
+        );
+        assert!(content.trim_end().ends_with("***"), "缺分割线收尾");
     }
 
     /// 二级菜单：管理/成员各自列出本类文字链 + 说明，且都不含辅助类
@@ -2020,13 +2042,15 @@ mod tests {
                 replies[0].keyboard(false).is_none(),
                 "{title}不该有底部按钮"
             );
-            for (name, cmd, desc) in items {
-                let line = format!("{} — {desc}", cmd_link(cmd, name, false));
+            for (i, (name, cmd, desc)) in items.iter().enumerate() {
+                // 编号 + 文字链 + 说明必须在同一行，逐条对齐
+                let line = format!("{}. {} — {desc}", i + 1, cmd_link(cmd, name, false));
                 assert!(
                     content.lines().any(|l| l == line),
-                    "{title}缺「{name}」的文字链+说明同行排版，实际：{line}"
+                    "{title}缺「{name}」的编号+文字链+说明同行排版，实际：{line}"
                 );
             }
+            assert!(content.trim_end().ends_with("***"), "{title}缺分割线收尾");
         }
     }
 
