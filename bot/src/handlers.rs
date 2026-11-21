@@ -171,28 +171,39 @@ impl Handler {
         }
     }
 
-    /// 指令主菜单：markdown 正文文字链，两大类 + 辅助类逐条列出。
+    /// 指令主菜单：4 个无参按钮直接发送，2×2 排布。
     ///
-    /// 一律用正文文字链（不受键盘行数限制）：每条一行「序号. 指令 — 说明」，
-    /// 说明紧跟指令、不分离、不扎堆；分类与辅助用小标题分区，编号连续。
+    /// 「管理指令 / 成员指令 / 登录 / 查权限编号」全是无参指令，用 `Button::new`
+    /// 单聊点击直接发送；正文只给「管理指令 / 成员指令」两条大类写说明
+    /// （辅助类登录、查权限编号的说明是多余的，不写）。
     fn menu(&self) -> Vec<Reply> {
-        let mut content = String::from(
-            "## 指令菜单\n\n点击指令填入输入框，补全参数后发送。\n\n### 指令分类\n",
-        );
-        content.push_str(&format!(
-            "1. {} — 改动数据 / 管理信息（{} 条）\n",
-            cmd_link("管理指令", "管理指令", false),
-            command::ADMIN_COMMANDS.len()
-        ));
-        content.push_str(&format!(
-            "2. {} — 登记 + 日常查询（{} 条）\n",
-            cmd_link("成员指令", "成员指令", false),
+        let content = format!(
+            "## 指令菜单\n\n点击下方按钮进入对应分类。\n\n1. 管理指令 — 改动数据 / 管理信息（{} 条）\n2. 成员指令 — 登记 + 日常查询（{} 条）",
+            command::ADMIN_COMMANDS.len(),
             command::MEMBER_COMMANDS.len()
-        ));
-        content.push_str("\n### 辅助功能\n");
-        content.push_str(&Self::command_link_lines(command::ASSIST_COMMANDS, 3));
-        content.push_str("\n***");
-        vec![Reply::text(content)]
+        );
+        let mut buttons = vec![
+            Button::new("管理指令", "管理指令"),
+            Button::new("成员指令", "成员指令"),
+        ];
+        // 辅助类只生成按钮，不写说明（说明是多余的）
+        buttons.extend(Self::command_buttons(command::ASSIST_COMMANDS));
+        vec![Reply::with_buttons_per_row(content, buttons, 2)]
+    }
+
+    /// 三元组 (指令名, 指令, 说明) 列表转按钮：无参用 `new` 直接发送，
+    /// 带参（以 `#` 结尾）用 `fill` 只填输入框。主菜单的辅助类都是无参。
+    fn command_buttons(items: &[(&str, &str, &str)]) -> Vec<Button> {
+        items
+            .iter()
+            .map(|(label, cmd, _)| {
+                if cmd.ends_with('#') {
+                    Button::fill(*label, *cmd)
+                } else {
+                    Button::new(*label, *cmd)
+                }
+            })
+            .collect()
     }
 
     /// 正文文字链排版：每条一行「序号. 指令 — 说明」，说明紧跟指令、逐行对齐。
@@ -1943,9 +1954,9 @@ mod tests {
         );
     }
 
-    /// 主菜单：正文文字链逐条列出两大类 + 辅助类，说明紧跟指令，不塞底部按钮
+    /// 主菜单：4 个无参按钮直接发送、2×2 排布；正文只给管理/成员两条说明
     #[test]
-    fn main_menu_is_markdown_with_two_categories_and_assist_links() {
+    fn main_menu_is_four_direct_buttons_in_two_by_two() {
         let replies = handler_touching_unreachable_backend().menu();
         assert_eq!(replies.len(), 1, "主菜单应回一条 markdown");
         let reply = &replies[0];
@@ -1955,30 +1966,43 @@ mod tests {
             content.contains("## 指令菜单"),
             "主菜单正文应有 markdown 标题"
         );
-        assert!(reply.keyboard(false).is_none(), "菜单不该有扎堆的底部按钮");
 
-        for cmd in ["管理指令", "成员指令", "登录", "查权限编号"] {
-            assert!(
-                content.contains(&cmd_link(cmd, cmd, false)),
-                "主菜单缺「{cmd}」文字链"
+        let kb = reply.keyboard(false).expect("主菜单应带 4 个按钮");
+        let rows = kb["content"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "4 个按钮应排成 2 排");
+        for row in rows {
+            assert_eq!(
+                row["buttons"].as_array().unwrap().len(),
+                2,
+                "每排 2 个（2×2）"
             );
         }
-        // 美化元素：分区小标题 + 连续编号 + 分割线收尾
-        assert!(content.contains("### 指令分类"), "缺分类分区标题");
-        assert!(content.contains("### 辅助功能"), "缺辅助分区标题");
+        let buttons: Vec<&Value> = rows
+            .iter()
+            .flat_map(|row| row["buttons"].as_array().unwrap())
+            .collect();
+        assert_eq!(buttons.len(), 4, "主菜单共 4 个按钮");
+        let expected = ["管理指令", "成员指令", "登录", "查权限编号"];
+        for (button, cmd) in buttons.iter().zip(expected.iter()) {
+            assert_eq!(button["render_data"]["label"], *cmd, "按钮文字错位");
+            assert_eq!(button["action"]["data"], *cmd, "按钮指令应是裸指令");
+            // 4 个都是无参指令，单聊点击应直接发送
+            assert!(
+                button["action"].get("enter") == Some(&serde_json::json!(true)),
+                "无参按钮「{cmd}」应直接发送"
+            );
+        }
+        // 正文只给管理指令、成员指令写说明；辅助类的说明是多余的
+        assert!(content.contains("1. 管理指令 — 改动数据"), "缺管理指令说明");
+        assert!(content.contains("2. 成员指令 — 登记"), "缺成员指令说明");
         assert!(
-            content.contains(&format!("1. {}", cmd_link("管理指令", "管理指令", false))),
-            "管理指令应编号 1"
+            !content.contains("私聊获取网站登录码"),
+            "辅助类说明多余，不该写"
         );
         assert!(
-            content.contains(&format!("2. {}", cmd_link("成员指令", "成员指令", false))),
-            "成员指令应编号 2"
+            !content.contains("列出后台权限编号"),
+            "辅助类说明多余，不该写"
         );
-        assert!(
-            content.contains(&format!("3. {}", cmd_link("登录", "登录", false))),
-            "辅助类编号应从 3 连续"
-        );
-        assert!(content.trim_end().ends_with("***"), "缺分割线收尾");
     }
 
     /// 二级菜单：管理/成员各自列出本类文字链 + 说明，且都不含辅助类

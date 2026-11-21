@@ -47,6 +47,8 @@ pub enum Reply {
     Text {
         content: String,
         buttons: Vec<Button>,
+        /// 每排按钮数，默认 5（平台每排上限）；主菜单设为 2 实现 2×2 排布
+        per_row: usize,
     },
     /// 机器人本地生成的 PNG 字节，走 QQ 富媒体二进制直传
     Image(Vec<u8>),
@@ -57,14 +59,25 @@ impl Reply {
         Self::Text {
             content: content.into(),
             buttons: Vec::new(),
+            per_row: 5,
         }
     }
 
-    /// 带按钮的 markdown 文本
+    /// 带按钮的 markdown 文本，每排默认 5 个
     pub fn with_buttons(content: impl Into<String>, buttons: Vec<Button>) -> Self {
+        Self::with_buttons_per_row(content, buttons, 5)
+    }
+
+    /// 带按钮且指定每排数量（主菜单用 2 实现 2×2 排布，不影响其他回复）
+    pub fn with_buttons_per_row(
+        content: impl Into<String>,
+        buttons: Vec<Button>,
+        per_row: usize,
+    ) -> Self {
         Self::Text {
             content: content.into(),
             buttons,
+            per_row: per_row.clamp(1, 5),
         }
     }
 
@@ -99,20 +112,21 @@ impl Reply {
         }
     }
 
-    /// 官方 `keyboard` 字段：每排 5 个，最多 5 排（合计 25 个按钮）。
+    /// 官方 `keyboard` 字段：默认每排 5 个、最多 5 排（合计 25 个按钮）。
     ///
-    /// 这是平台硬上限；超过 25 个的指令不该再塞按钮，要改用正文文字链
-    /// （`cmd_link` 不受此限制）。这里用 debug_assert 让测试立刻暴露配置错误。
+    /// 每排数量由 `Reply::with_buttons_per_row` 指定（主菜单用 2 实现 2×2），
+    /// 其余回复保持默认 5。这是平台硬上限；超过 25 个的指令不该再塞按钮，
+    /// 要改用正文文字链（`cmd_link` 不受此限制）。这里用 debug_assert 让测试立刻暴露配置错误。
     /// `enter` 仅单聊可用（官方限制）：只有无参指令（`direct=true`）才直接发送；
     /// 带参指令点了只把指令填进输入框，用户补完参数再发。
     /// `permission.type=2` = 所有人可点。
     pub fn keyboard(&self, is_group: bool) -> Option<Value> {
-        const PER_ROW: usize = 5;
-        const MAX_ROWS: usize = 5;
-        const MAX_BUTTONS: usize = PER_ROW * MAX_ROWS;
+        const MAX_BUTTONS: usize = 25;
 
-        let buttons = match self {
-            Reply::Text { buttons, .. } => buttons,
+        let (buttons, per_row) = match self {
+            Reply::Text {
+                buttons, per_row, ..
+            } => (buttons, *per_row),
             Reply::Image(_) => return None,
         };
         if buttons.is_empty() {
@@ -128,14 +142,14 @@ impl Reply {
             .iter()
             .take(MAX_BUTTONS)
             .collect::<Vec<_>>()
-            .chunks(PER_ROW)
+            .chunks(per_row)
             .enumerate()
             .map(|(row_index, chunk)| {
                 let row: Vec<Value> = chunk
                     .iter()
                     .enumerate()
                     .map(|(col_index, button)| {
-                        let index = row_index * PER_ROW + col_index;
+                        let index = row_index * per_row + col_index;
                         let mut action = json!({
                             "type": 2,
                             "permission": { "type": 2 },
@@ -319,6 +333,32 @@ mod tests {
     #[test]
     fn empty_text_renders_nothing() {
         assert!(Reply::text("  \n").render(false).is_none());
+    }
+
+    #[test]
+    fn keyboard_per_row_controls_layout_without_affecting_default() {
+        let buttons: Vec<Button> = (1..=4)
+            .map(|i| Button::new(format!("指令{i}"), format!("指令{i}")))
+            .collect();
+
+        // 主菜单：每排 2 个 → 2×2
+        let menu = Reply::with_buttons_per_row("正文", buttons.clone(), 2);
+        let kb = menu.keyboard(false).unwrap();
+        let rows = kb["content"]["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "每排 2 个应排成 2 排");
+        for row in rows {
+            assert_eq!(row["buttons"].as_array().unwrap().len(), 2);
+        }
+
+        // 默认仍是每排 5 个：同样 4 个按钮排 1 排（不影响状态按钮等）
+        let default_kb = Reply::with_buttons("正文", buttons)
+            .keyboard(false)
+            .unwrap();
+        assert_eq!(
+            default_kb["content"]["rows"].as_array().unwrap().len(),
+            1,
+            "默认每排 5 个，4 个按钮应在同一排"
+        );
     }
 
     #[test]
