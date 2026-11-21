@@ -286,7 +286,7 @@ mod tests {
     /// 这条测试锁死「用户永远看不到 markdown 源码」这个底线。
     #[test]
     fn last_fallback_is_plain_text_without_markdown_source() {
-        let content = "## 身份号：42\n\n**部落甲**\n<qqbot-cmd-enter text=\"查询部落%23AAA\" show=\"#AAA\" />";
+        let content = "## 身份号：42\n\n**部落甲**\n<qqbot-cmd-input text=\"查询部落%23AAA\" show=\"#AAA\" />";
         let steps = markdown_fallbacks(content, None);
 
         assert!(steps.len() >= 2, "至少要有 markdown 和纯文本两级");
@@ -305,7 +305,7 @@ mod tests {
     /// 带按钮 + 文字链时共四级；每一级都只能是 markdown 或干净纯文本。
     #[test]
     fn fallback_chain_covers_button_and_link_cases() {
-        let content = "## 部落信息\n<qqbot-cmd-enter text=\"查询部落%23AAA\" show=\"#AAA\" />";
+        let content = "## 部落信息\n<qqbot-cmd-input text=\"查询部落%23AAA\" show=\"#AAA\" />";
         let keyboard = json!({ "content": { "rows": [] } });
         let steps = markdown_fallbacks(content, Some(&keyboard));
 

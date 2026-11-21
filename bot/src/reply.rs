@@ -141,8 +141,9 @@ impl Reply {
 ///
 /// 与底部 keyboard 按钮不同，文字链可以出现在正文任意位置（例如部落列表每一行），
 /// 且不受「每行 5 个、最多 5 行、合计 25 个」的数量限制。
-/// - 单聊用 `qqbot-cmd-enter`：点击直接发送指令；
-/// - 群聊不支持 enter，用 `qqbot-cmd-input`：点击把指令填入输入框，用户再发。
+/// 统一用 `qqbot-cmd-input`：点击把指令填入输入框，用户再发。
+/// （`qqbot-cmd-enter` 虽然能直接发送，但不支持 `show` 外显文字，平台实测报错；
+///  `show` 是本项目的硬需求，故不再使用 enter。）
 ///
 /// `text` 是点击后发送的指令，官方要求 urlencode：`#` 转成 `%23`，否则会被 markdown
 /// 当标题；中文按官方示例在属性值里可直接写，原样保留，避免客户端不解码时把指令
@@ -151,7 +152,12 @@ impl Reply {
 /// `show` 是用户在消息里看到的可点击文字（本次是部落标签本身，如 `#8VYJ08JR`）。
 /// 这里刻意**不**编码 `#`：客户端若不解码，`%23` 会原样显示成 `%238VYJ08JR`；
 /// 原样写则解码与否都显示 `#8VYJ08JR`。只转义会破坏 XML 属性语法的字符。
-pub fn cmd_link(command: &str, show: &str, is_group: bool) -> String {
+/// QQ 文字链：统一用 `qqbot-cmd-input`。
+///
+/// `qqbot-cmd-enter` 不支持 `show` 属性（平台实测报错），只有 `input` 支持；
+/// 而 `show`（外显文字）是本项目的硬需求，所以单聊/群聊一律用 `input`。
+/// `is_group` 保留是为了不动所有调用点。
+pub fn cmd_link(command: &str, show: &str, _is_group: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut encoded = String::with_capacity(command.len());
     for ch in command.chars() {
@@ -175,19 +181,13 @@ pub fn cmd_link(command: &str, show: &str, is_group: bool) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;");
-    let tag = if is_group {
-        "qqbot-cmd-input"
-    } else {
-        "qqbot-cmd-enter"
-    };
-    format!("<{tag} text=\"{encoded}\" show=\"{shown}\" />")
+    format!("<qqbot-cmd-input text=\"{encoded}\" show=\"{shown}\" />")
 }
 
 /// 去掉正文里的 QQ 文字链标签，保留用户看到的 `show` 文字。
 ///
-/// 用于降级重试：私聊对 `<qqbot-cmd-enter>` 的校验可能比群聊严，
-/// 去掉文字链后至少能把 markdown 排版（标题、加粗、分割线）正常发出去，
-/// 不至于整条掉到纯文本。
+/// 用于降级重试：平台拒绝带文字链的 markdown 时，去掉文字链后至少能把
+/// 标题、加粗、分割线的排版正常发出去，不至于整条掉到纯文本。
 pub fn strip_cmd_links(markdown: &str) -> String {
     let mut text = markdown.to_string();
     while let Some(start) = text.find("<qqbot-cmd-") {
@@ -327,8 +327,8 @@ mod tests {
             "## 身份号：42\n\n",
             "***\n\n",
             "**部落甲**\n",
-            "<qqbot-cmd-enter text=\"查询部落%23AAA111\" show=\"#AAA111\" /> | 正常 | 橘盟互刷\n",
-            "<qqbot-cmd-enter text=\"部落对战%23AAA111\" show=\"登记\" />\n\n",
+            "<qqbot-cmd-input text=\"查询部落%23AAA111\" show=\"#AAA111\" /> | 正常 | 橘盟互刷\n",
+            "<qqbot-cmd-input text=\"部落对战%23AAA111\" show=\"登记\" />\n\n",
             "点击标签查询部落"
         );
         let plain = to_plain_text(md);
@@ -347,11 +347,12 @@ mod tests {
     }
 
     #[test]
-    fn cmd_link_encodes_command_and_picks_tag_by_chat() {
+    fn cmd_link_encodes_command_and_always_uses_input() {
+        // enter 不支持 show，单聊/群聊一律用 input
         let single = cmd_link("查询部落#8VYJ08JR", "查询", false);
         assert_eq!(
             single,
-            "<qqbot-cmd-enter text=\"查询部落%238VYJ08JR\" show=\"查询\" />"
+            "<qqbot-cmd-input text=\"查询部落%238VYJ08JR\" show=\"查询\" />"
         );
         let group = cmd_link("查询部落#8VYJ08JR", "查询", true);
         assert_eq!(
@@ -362,7 +363,7 @@ mod tests {
         let page = cmd_link("查询身份#1042#2", "下一页", false);
         assert_eq!(
             page,
-            "<qqbot-cmd-enter text=\"查询身份%231042%232\" show=\"下一页\" />"
+            "<qqbot-cmd-input text=\"查询身份%231042%232\" show=\"下一页\" />"
         );
     }
 
@@ -373,14 +374,14 @@ mod tests {
         let link = cmd_link("查询部落#8VYJ08JR", "#8VYJ08JR", false);
         assert_eq!(
             link,
-            "<qqbot-cmd-enter text=\"查询部落%238VYJ08JR\" show=\"#8VYJ08JR\" />"
+            "<qqbot-cmd-input text=\"查询部落%238VYJ08JR\" show=\"#8VYJ08JR\" />"
         );
         assert!(!link.contains("%238VYJ08JR\" />"), "show 里的 # 不该被编码");
 
         let escaped = cmd_link("查询部落#ABC", "a&b<c>d\"e", false);
         assert_eq!(
             escaped,
-            "<qqbot-cmd-enter text=\"查询部落%23ABC\" show=\"a&amp;b&lt;c&gt;d&quot;e\" />"
+            "<qqbot-cmd-input text=\"查询部落%23ABC\" show=\"a&amp;b&lt;c&gt;d&quot;e\" />"
         );
     }
 

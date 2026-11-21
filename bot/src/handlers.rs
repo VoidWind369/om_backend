@@ -956,7 +956,7 @@ impl Handler {
 
         // 底部说明：告诉用户标签本身可点，以及登记链要补对手标签
         out.push_str("\n\n点击标签查询部落");
-        out.push_str("\n点「登记」后请在空格后补上对手标签（如 #ABC）再发送");
+        out.push_str("\n点「登记」后请补上对手标签再发送");
 
         out
     }
@@ -1308,8 +1308,8 @@ mod tests {
         // 部落标签本身是可点击文字链（点击发「查询部落#标签」）
         assert!(out.contains("show=\"#8VYJ08JR\""), "标签本身应为可点文字链");
         assert!(
-            out.contains("qqbot-cmd-enter"),
-            "单聊应该用直接发送的 cmd-enter"
+            out.contains("qqbot-cmd-input"),
+            "单聊应该用直接发送的 cmd-input"
         );
         assert!(out.contains("text=\"查询部落%238VYJ08JR\""), "查询指令未正确 urlencode");
 
@@ -1318,7 +1318,7 @@ mod tests {
         // 标签在第二行，后面跟状态与联盟；# 在 show 属性内，不会被当成标题
         assert_eq!(
             lines[name_idx + 1],
-            "<qqbot-cmd-enter text=\"查询部落%238VYJ08JR\" show=\"#8VYJ08JR\" /> | 正常 | 橘盟互刷"
+            "<qqbot-cmd-input text=\"查询部落%238VYJ08JR\" show=\"#8VYJ08JR\" /> | 正常 | 橘盟互刷"
         );
         assert!(!out.contains("标签："), "第二行出现了字段名");
         assert!(!out.contains("状态："), "第二行出现了字段名");
@@ -1361,7 +1361,7 @@ mod tests {
             }
         });
 
-        // 单聊：cmd-enter，指令里的 # 编码成 %23
+        // 单聊：cmd-input，指令里的 # 编码成 %23
         let out = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
         assert_eq!(
             out.matches("show=\"登记\"").count(),
@@ -1474,7 +1474,7 @@ mod tests {
         assert!(!out.contains("**身份号**"), "身份号那行应已删除");
         assert!(out.contains("**海王星**"), "部落名未独占整行");
         assert!(out.contains(
-            "<qqbot-cmd-enter text=\"查询部落%23200RGYQ\" show=\"#200RGYQ\" /> | 正常 | 黑白不战"
+            "<qqbot-cmd-input text=\"查询部落%23200RGYQ\" show=\"#200RGYQ\" /> | 正常 | 黑白不战"
         ));
         assert!(!out.contains("标签：") && !out.contains("状态：") && !out.contains("联盟："));
         // 每行一个标签文字链（不是底部按钮），指令正确编码
@@ -1569,7 +1569,7 @@ mod tests {
         assert!(p3.contains("点击标签查询部落"));
     }
 
-    /// 群聊不支持 cmd-enter（直接发送），要用 cmd-input（填入输入框）
+    /// 单聊/群聊统一用 cmd-input（enter 不支持 show）
     #[test]
     fn identity_links_use_cmd_input_in_group() {
         let data = json!({
@@ -1579,11 +1579,9 @@ mod tests {
             }
         });
         let single = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", false);
-        assert!(single.contains("qqbot-cmd-enter"));
-        assert!(!single.contains("qqbot-cmd-input"));
+        assert!(single.contains("qqbot-cmd-input"));
         let group = Handler::render_me(&data, MeTitle::Mine, None, "我的身份", true);
         assert!(group.contains("qqbot-cmd-input"));
-        assert!(!group.contains("qqbot-cmd-enter"));
     }
 
     /// 标签文字链点出来的指令必须能被解析成「查询部落#标签」
@@ -1634,7 +1632,7 @@ mod tests {
         let out = handler_touching_unreachable_backend().render_clan(&data, false);
         // 身份号是文字链，不是纯文本
         assert!(
-            out.contains("<qqbot-cmd-enter text=\"查询身份%231042\" show=\"1042\" />"),
+            out.contains("<qqbot-cmd-input text=\"查询身份%231042\" show=\"1042\" />"),
             "身份号应为可点文字链，实际：{out}"
         );
         // 点击后发出的指令必须能被解析成「查询身份」
@@ -1662,7 +1660,7 @@ mod tests {
         assert!(out.contains("show=\"1042\""));
         assert!(out.contains("show=\"1053\""));
         assert_eq!(
-            out.matches("qqbot-cmd-enter").count(),
+            out.matches("qqbot-cmd-input").count(),
             2,
             "两个身份号各一个链接"
         );
@@ -1674,7 +1672,7 @@ mod tests {
         let data = json!({ "tag": "#ABC", "name": "无主", "openid_set": [] });
         let out = handler_touching_unreachable_backend().render_clan(&data, false);
         assert!(out.contains("**身份号**：未绑定"));
-        assert!(!out.contains("qqbot-cmd-enter"), "没有身份号就不该有链接");
+        assert!(!out.contains("qqbot-cmd-input"), "没有身份号就不该有链接");
 
         let missing = json!({ "tag": "#ABC", "name": "无主" });
         let out2 = handler_touching_unreachable_backend().render_clan(&missing, false);
@@ -1687,7 +1685,6 @@ mod tests {
         let data = json!({ "tag": "#ABC", "name": "X", "openid_set": [{ "id": 1042 }] });
         let group = handler_touching_unreachable_backend().render_clan(&data, true);
         assert!(group.contains("qqbot-cmd-input"));
-        assert!(!group.contains("qqbot-cmd-enter"));
     }
 
     /// 按钮点出来的指令必须能被解析成「查询部落」，标签由 parse 补 #
