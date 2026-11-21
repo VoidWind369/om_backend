@@ -173,9 +173,9 @@ impl Handler {
 
     /// 指令主菜单：4 个无参按钮直接发送，2×2 排布。
     ///
-    /// 「管理指令 / 成员指令 / 登录 / 查权限编号」全是无参指令，用 `Button::new`
+    /// 「管理指令 / 成员指令 / 登录 / 我的身份」全是无参指令，用 `Button::new`
     /// 单聊点击直接发送；正文只给「管理指令 / 成员指令」两条大类写说明
-    /// （辅助类登录、查权限编号的说明是多余的，不写）。
+    /// （辅助类登录、我的身份的说明是多余的，不写）。
     fn menu(&self) -> Vec<Reply> {
         let content = format!(
             "## 指令菜单\n\n点击下方按钮进入对应分类。\n\n1. 管理指令 — 改动数据 / 管理信息（{} 条）\n2. 成员指令 — 登记 + 日常查询（{} 条）",
@@ -1982,7 +1982,7 @@ mod tests {
             .flat_map(|row| row["buttons"].as_array().unwrap())
             .collect();
         assert_eq!(buttons.len(), 4, "主菜单共 4 个按钮");
-        let expected = ["管理指令", "成员指令", "登录", "查权限编号"];
+        let expected = ["管理指令", "成员指令", "登录", "我的身份"];
         for (button, cmd) in buttons.iter().zip(expected.iter()) {
             assert_eq!(button["render_data"]["label"], *cmd, "按钮文字错位");
             assert_eq!(button["action"]["data"], *cmd, "按钮指令应是裸指令");
@@ -2000,7 +2000,7 @@ mod tests {
             "辅助类说明多余，不该写"
         );
         assert!(
-            !content.contains("列出后台权限编号"),
+            !content.contains("查绑定身份与名下部落"),
             "辅助类说明多余，不该写"
         );
     }

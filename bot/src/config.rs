@@ -22,9 +22,8 @@ pub struct Config {
     pub backend_timeout_secs: u64,
     /// 只服务这些 QQ（openid）。留空表示不限制，用于灰度/本地自测
     pub allowed_qq: Vec<String>,
-    /// 测试标识：追加到每条回复末尾（独立一行），用于与生存环境的返回区分。
-    /// 未配置时默认「【测试】」；显式置空（BOT_TEST_TAG=）则关闭，
-    /// 关闭后输出与生存环境逐字一致。
+    /// 测试标识：追加到每条回复末尾（独立一行），用于调试时区分环境。
+    /// 默认关闭；仅显式配置 BOT_TEST_TAG（非空）时才开启。
     pub test_tag: Option<String>,
     /// 同时处理的指令上限，防止突发消息打满后端连接
     pub max_concurrency: usize,
@@ -73,14 +72,8 @@ impl Config {
             bot_key,
             backend_timeout_secs: var_or("BOT_HTTP_TIMEOUT_SECS", "30").parse().unwrap_or(30),
             allowed_qq,
-            // 未配置 = 默认开启测试标识；显式写成空值 = 关闭（与生存环境逐字一致）
-            test_tag: match env::var("BOT_TEST_TAG") {
-                Ok(raw) => {
-                    let tag = raw.trim().to_string();
-                    if tag.is_empty() { None } else { Some(tag) }
-                }
-                Err(_) => Some("【测试】".to_string()),
-            },
+            // 默认关闭测试标识；只有显式配置非空 BOT_TEST_TAG 才开启
+            test_tag: optional("BOT_TEST_TAG"),
             max_concurrency: var_or("BOT_MAX_CONCURRENCY", "16").parse().unwrap_or(16),
         })
     }
