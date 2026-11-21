@@ -77,6 +77,20 @@ impl Handler {
                     replies.extend(self.menu());
                     continue;
                 }
+                Command::AdminMenu => {
+                    replies.extend(self.admin_menu());
+                    continue;
+                }
+                Command::MemberMenu => {
+                    replies.extend(self.member_menu());
+                    continue;
+                }
+                // 用法提示纯本地生成，不需要身份/后端：免登录直接回，
+                // 否则缺参指令在未注册或后端不可达时会被「系统繁忙」吞掉提示
+                Command::Invalid { hint } => {
+                    replies.push(Reply::text(*hint));
+                    continue;
+                }
                 Command::ClanInfo { tag } => {
                     let result = match self.backend.clan(tag).await {
                         Ok(data) => vec![Reply::with_buttons(
@@ -157,15 +171,44 @@ impl Handler {
         }
     }
 
-    /// 指令图片：机器人本地生成 PNG，二进制直传；生成失败才回退文字菜单
+    /// 指令主菜单：markdown 正文 + 可交互按钮。
+    ///
+    /// 两大类（管理指令 / 成员指令）各是一个按钮，点击进二级菜单；
+    /// 辅助类指令不属于任何大类，直接挂在主菜单上。
     fn menu(&self) -> Vec<Reply> {
-        match crate::image::menu::menu_image(command::HELP) {
-            Ok(bytes) => vec![Reply::image(bytes)],
-            Err(err) => {
-                tracing::error!(error = %err, "生成指令图片失败，回退文字菜单");
-                vec![Reply::text(command::menu_text())]
-            }
-        }
+        let mut buttons: Vec<Button> = vec![
+            Button::new("管理指令", "管理指令"),
+            Button::new("成员指令", "成员指令"),
+        ];
+        buttons.extend(Self::command_buttons(command::ASSIST_COMMANDS));
+        vec![Reply::with_buttons(
+            "## 指令菜单\n\n选择类别查看指令，或直接使用辅助功能。",
+            buttons,
+        )]
+    }
+
+    /// 把 (按钮文字, 指令) 列表转成按钮
+    fn command_buttons(items: &[(&str, &str)]) -> Vec<Button> {
+        items
+            .iter()
+            .map(|(label, cmd)| Button::new(*label, *cmd))
+            .collect()
+    }
+
+    /// 管理指令二级菜单：点击按钮后补全参数发送
+    fn admin_menu(&self) -> Vec<Reply> {
+        vec![Reply::with_buttons(
+            "## 管理指令\n\n点击下方按钮，再补全参数发送。",
+            Self::command_buttons(command::ADMIN_COMMANDS),
+        )]
+    }
+
+    /// 成员指令二级菜单：点击按钮后补全参数发送
+    fn member_menu(&self) -> Vec<Reply> {
+        vec![Reply::with_buttons(
+            "## 成员指令\n\n点击下方按钮，再补全参数发送。",
+            Self::command_buttons(command::MEMBER_COMMANDS),
+        )]
     }
 
     /// 对战日记：后端只给数据，机器人本地渲染 PNG 后二进制直传
@@ -197,9 +240,12 @@ impl Handler {
 
     async fn execute(&self, command: &Command, token: &str, qq: &str, is_group: bool) -> Vec<Reply> {
         match command {
-            Command::Menu | Command::ClanInfo { .. } | Command::Diary { .. } | Command::Login => {
-                Vec::new()
-            }
+            Command::Menu
+            | Command::AdminMenu
+            | Command::MemberMenu
+            | Command::ClanInfo { .. }
+            | Command::Diary { .. }
+            | Command::Login => Vec::new(),
 
             Command::Register { tag, opponent } => {
                 self.register(token, tag, opponent.as_deref()).await
@@ -1878,6 +1924,125 @@ mod tests {
         assert!(
             text.contains("**我方标签**：#ABC"),
             "我方标签不应被对手污染：{text}"
+        );
+    }
+
+    /// 主菜单改为 markdown（不再是图片）：两大类是按钮，辅助类直接挂主菜单
+    #[test]
+    fn main_menu_is_markdown_with_two_categories_and_assist_buttons() {
+        let replies = handler_touching_unreachable_backend().menu();
+        assert_eq!(replies.len(), 1, "主菜单应回一条 markdown");
+        let reply = &replies[0];
+
+        // 必须是 markdown 文本，不是图片
+        assert!(reply.render(false).is_some(), "主菜单不应该是图片");
+        assert!(
+            reply.render(false).unwrap().contains("## 指令菜单"),
+            "主菜单正文应有 markdown 标题"
+        );
+
+        let kb = reply.keyboard(false).unwrap();
+        let rows = kb["content"]["rows"].as_array().unwrap();
+        let labels: Vec<String> = rows
+            .iter()
+            .flat_map(|row| row["buttons"].as_array().unwrap())
+            .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
+            .collect();
+        assert!(labels.iter().any(|l| l == "管理指令"), "缺管理指令按钮");
+        assert!(labels.iter().any(|l| l == "成员指令"), "缺成员指令按钮");
+        // 辅助类不在大类二级菜单里，而是直接出现在主菜单
+        assert!(labels.iter().any(|l| l == "登录"), "辅助类登录应直接挂主菜单");
+        assert!(
+            labels.iter().any(|l| l == "查权限编号"),
+            "辅助类查权限编号应直接挂主菜单"
+        );
+    }
+
+    /// 二级菜单：管理/成员各自列出本类指令按钮，且都不含辅助类
+    #[test]
+    fn submenus_list_only_their_own_commands() {
+        let handler = handler_touching_unreachable_backend();
+
+        let admin = handler.admin_menu();
+        let admin_labels: Vec<String> = admin[0].keyboard(false).unwrap()["content"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r["buttons"].as_array().unwrap())
+            .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(admin_labels.len(), command::ADMIN_COMMANDS.len());
+        assert!(
+            admin_labels.iter().any(|l| l == "部落开战"),
+            "管理类应含部落开战"
+        );
+        assert!(
+            !admin_labels.iter().any(|l| l == "部落对战"),
+            "登记属于成员类"
+        );
+
+        let member = handler.member_menu();
+        let member_labels: Vec<String> = member[0].keyboard(false).unwrap()["content"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|r| r["buttons"].as_array().unwrap())
+            .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(member_labels.len(), command::MEMBER_COMMANDS.len());
+        assert!(
+            member_labels.iter().any(|l| l == "部落对战"),
+            "成员类应含登记"
+        );
+        assert!(
+            !member_labels.iter().any(|l| l == "部落开战"),
+            "开战属于管理类"
+        );
+        // 两个二级菜单都不含辅助类
+        assert!(!admin_labels.iter().any(|l| l == "登录"));
+        assert!(!member_labels.iter().any(|l| l == "查权限编号"));
+    }
+
+    /// 主菜单与二级菜单的按钮指令点击后都有响应：带参指令返回用法提示（Invalid），
+    /// 裸参/辅助指令解析成具体 Command，绝不能落到 Unknown 被静默忽略。
+    #[test]
+    fn menu_buttons_all_dispatch_to_a_response() {
+        assert_eq!(command::parse("管理指令"), Command::AdminMenu);
+        assert_eq!(command::parse("成员指令"), Command::MemberMenu);
+        for (group, items) in [
+            ("辅助", command::ASSIST_COMMANDS),
+            ("管理", command::ADMIN_COMMANDS),
+            ("成员", command::MEMBER_COMMANDS),
+        ] {
+            for (label, cmd) in items {
+                let parsed = command::parse(cmd);
+                // 带 # 的按钮应返回用法提示，其余应解析成具体指令；两者都必须有响应
+                assert!(
+                    matches!(parsed, Command::Invalid { .. }) || parsed != Command::Unknown,
+                    "{group}按钮「{label}」发出的 {cmd} 落到 Unknown，点击会没反应"
+                );
+            }
+        }
+    }
+
+    /// 端到端：点主菜单「管理指令」按钮 → 管理菜单 markdown；
+    /// 点管理菜单「添加部落」按钮（发「添加部落#」）→ 返回用法提示而非静默。
+    #[tokio::test]
+    async fn menu_navigation_end_to_end() {
+        let handler = handler_touching_unreachable_backend();
+
+        let sub = handler.handle(&message("管理指令")).await;
+        assert_eq!(sub.len(), 1, "点管理指令应回一条菜单");
+        assert!(sub[0].render(false).unwrap().contains("## 管理指令"));
+        assert!(!sub[0].image_bytes().is_some(), "二级菜单也应是 markdown");
+
+        // 点二级菜单里的「添加部落」按钮：发出的是「添加部落#」
+        let hint = handler.handle(&message("添加部落#")).await;
+        assert_eq!(hint.len(), 1, "点带参按钮应回一条用法提示");
+        let text = hint[0].render(false).unwrap_or_default();
+        assert!(
+            text.contains("指令格式：添加部落"),
+            "应返回添加部落的用法提示，实际：{text}"
         );
     }
 }
