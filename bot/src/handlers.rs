@@ -171,69 +171,52 @@ impl Handler {
         }
     }
 
-    /// 指令主菜单：markdown 正文 + 可交互按钮。
+    /// 指令主菜单：markdown 正文文字链，两大类 + 辅助类逐条列出。
     ///
-    /// 两大类（管理指令 / 成员指令）各是一个按钮，点击进二级菜单；
-    /// 辅助类指令不属于任何大类，直接挂在主菜单上，正文逐条列出说明。
-    /// 主菜单 4 个按钮，一排放下；全部无参，点击直接发送。
+    /// 按钮受 QQ 平台 5 排上限限制，指令菜单一律用正文文字链（不受行数限制）：
+    /// 每条一行「指令 — 说明」，说明紧跟指令，不分离、不扎堆。
+    /// 点击指令填入输入框，用户补完参数再发送。
     fn menu(&self) -> Vec<Reply> {
-        let mut buttons: Vec<Button> = vec![
-            Button::new("管理指令", "管理指令"),
-            Button::new("成员指令", "成员指令"),
-        ];
-        buttons.extend(Self::command_buttons(command::ASSIST_COMMANDS));
-
         let mut content = String::from(
-            "## 指令菜单\n\n点击下方按钮查看分类，或直接使用辅助功能。\n\n**辅助指令**\n",
+            "## 指令菜单\n\n点击下方指令填入输入框，补全参数后发送。\n\n",
         );
-        content.push_str(&Self::command_lines(command::ASSIST_COMMANDS));
-        vec![Reply::with_buttons(content, buttons)]
+        content.push_str(&format!(
+            "{} — 改动数据 / 管理信息（{} 条）\n",
+            cmd_link("管理指令", "管理指令", false),
+            command::ADMIN_COMMANDS.len()
+        ));
+        content.push_str(&format!(
+            "{} — 登记 + 日常查询（{} 条）\n",
+            cmd_link("成员指令", "成员指令", false),
+            command::MEMBER_COMMANDS.len()
+        ));
+        content.push_str(&Self::command_link_lines(command::ASSIST_COMMANDS));
+        vec![Reply::text(content)]
     }
 
-    /// 把 (按钮文字, 指令, 说明) 列表转成按钮。
-    ///
-    /// 带参指令（形如 `添加部落#`）用 `Button::fill`：点击只把指令填入输入框，
-    /// 用户补全参数再发送；无参指令用 `Button::new`：点击直接发送。
-    fn command_buttons(items: &[(&str, &str, &str)]) -> Vec<Button> {
+    /// 正文文字链排版：每条一行「指令 — 说明」，说明紧跟指令，逐行对齐。
+    fn command_link_lines(items: &[(&str, &str, &str)]) -> String {
         items
             .iter()
-            .map(|(label, cmd, _)| {
-                if cmd.ends_with('#') {
-                    Button::fill(*label, *cmd)
-                } else {
-                    Button::new(*label, *cmd)
-                }
-            })
+            .map(|(label, cmd, desc)| format!("{} — {desc}\n", cmd_link(cmd, label, false)))
             .collect()
     }
 
-    /// 说明文本排版：每条一行 `**指令** — 说明`，逐行对齐，不扎堆。
-    fn command_lines(items: &[(&str, &str, &str)]) -> String {
-        items
-            .iter()
-            .map(|(label, _, desc)| format!("**{label}** — {desc}\n"))
-            .collect()
-    }
-
-    /// 分类菜单通用渲染：正文逐条列说明 + 一页放下全部按钮。
-    ///
-    /// 每排 5 个、最多 5 排（25 个按钮上限），管理 20 / 成员 8 都没到上限，
-    /// 所以不分页；哪天真超过 25 个，应改用正文文字链而不是加页。
+    /// 分类菜单：正文文字链逐条列，说明紧跟指令，不用底部按钮（不扎堆）。
     fn category_menu(title: &str, items: &[(&str, &str, &str)]) -> Vec<Reply> {
-        let buttons = Self::command_buttons(items);
         let content = format!(
-            "## {title}\n\n点击下方按钮，带参指令会填入输入框，补全参数后发送。\n\n{}\n",
-            Self::command_lines(items)
+            "## {title}\n\n点击下方指令填入输入框，补全参数后发送。\n\n{}",
+            Self::command_link_lines(items)
         );
-        vec![Reply::with_buttons(content, buttons)]
+        vec![Reply::text(content)]
     }
 
-    /// 管理指令二级菜单：20 个按钮一页放下，正文带说明
+    /// 管理指令二级菜单：正文文字链 + 说明，一页列全
     fn admin_menu(&self) -> Vec<Reply> {
         Self::category_menu("管理指令", command::ADMIN_COMMANDS)
     }
 
-    /// 成员指令二级菜单：8 个按钮一页放下，正文带说明
+    /// 成员指令二级菜单：正文文字链 + 说明，一页列全
     fn member_menu(&self) -> Vec<Reply> {
         Self::category_menu("成员指令", command::MEMBER_COMMANDS)
     }
@@ -1954,140 +1937,103 @@ mod tests {
         );
     }
 
-    /// 主菜单改为 markdown（不再是图片）：两大类是按钮，辅助类直接挂主菜单
+    /// 主菜单：正文文字链逐条列出两大类 + 辅助类，说明紧跟指令，不塞底部按钮
     #[test]
-    fn main_menu_is_markdown_with_two_categories_and_assist_buttons() {
+    fn main_menu_is_markdown_with_two_categories_and_assist_links() {
         let replies = handler_touching_unreachable_backend().menu();
         assert_eq!(replies.len(), 1, "主菜单应回一条 markdown");
         let reply = &replies[0];
 
-        // 必须是 markdown 文本，不是图片
-        assert!(reply.render(false).is_some(), "主菜单不应该是图片");
+        let content = reply.render(false).expect("主菜单不应该是图片");
         assert!(
-            reply.render(false).unwrap().contains("## 指令菜单"),
+            content.contains("## 指令菜单"),
             "主菜单正文应有 markdown 标题"
         );
+        assert!(reply.keyboard(false).is_none(), "菜单不该有扎堆的底部按钮");
 
-        let kb = reply.keyboard(false).unwrap();
-        let rows = kb["content"]["rows"].as_array().unwrap();
-        let labels: Vec<String> = rows
-            .iter()
-            .flat_map(|row| row["buttons"].as_array().unwrap())
-            .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
-            .collect();
-        assert!(labels.iter().any(|l| l == "管理指令"), "缺管理指令按钮");
-        assert!(labels.iter().any(|l| l == "成员指令"), "缺成员指令按钮");
-        // 辅助类不在大类二级菜单里，而是直接出现在主菜单
-        assert!(labels.iter().any(|l| l == "登录"), "辅助类登录应直接挂主菜单");
-        assert!(
-            labels.iter().any(|l| l == "查权限编号"),
-            "辅助类查权限编号应直接挂主菜单"
-        );
+        for cmd in ["管理指令", "成员指令", "登录", "查权限编号"] {
+            assert!(
+                content.contains(&cmd_link(cmd, cmd, false)),
+                "主菜单缺「{cmd}」文字链"
+            );
+        }
     }
 
-    /// 二级菜单：管理/成员各自列出本类指令按钮，且都不含辅助类
+    /// 二级菜单：管理/成员各自列出本类文字链 + 说明，且都不含辅助类
     #[test]
     fn submenus_list_only_their_own_commands() {
         let handler = handler_touching_unreachable_backend();
 
         let admin = handler.admin_menu();
-        let admin_kb = admin[0].keyboard(false).unwrap();
-        let admin_rows = admin_kb["content"]["rows"].as_array().unwrap();
-        let admin_labels: Vec<String> = admin_rows
-            .iter()
-            .flat_map(|r| r["buttons"].as_array().unwrap())
-            .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
-            .collect();
-        // 20 个按钮一页放下：每排 5 个、4 排，不分页
-        assert_eq!(admin_labels.len(), command::ADMIN_COMMANDS.len());
-        assert_eq!(admin_rows.len(), 4, "每排 5 个，20 个排 4 排");
-        for row in admin_rows {
-            assert_eq!(row["buttons"].as_array().unwrap().len(), 5, "每排 5 个");
+        let admin_content = admin[0].render(false).unwrap();
+        assert!(admin[0].keyboard(false).is_none(), "二级菜单不该有底部按钮");
+        for (name, cmd, desc) in command::ADMIN_COMMANDS {
+            assert!(
+                admin_content.contains(&format!("{} — {desc}", cmd_link(cmd, name, false))),
+                "管理菜单缺「{name}」文字链或说明"
+            );
         }
         assert!(
-            !admin[0].render(false).unwrap().contains("下一页"),
-            "不该分页"
+            !admin_content.contains(&cmd_link("登录", "登录", false)),
+            "辅助类不该进管理菜单"
         );
         assert!(
-            admin_labels.iter().any(|l| l == "部落开战"),
-            "管理类应含部落开战"
-        );
-        assert!(
-            !admin_labels.iter().any(|l| l == "部落对战"),
+            !admin_content.contains(&cmd_link("部落对战", "部落对战", false)),
             "登记属于成员类"
         );
 
         let member = handler.member_menu();
-        let member_labels: Vec<String> = member[0].keyboard(false).unwrap()["content"]["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|r| r["buttons"].as_array().unwrap())
-            .map(|b| b["render_data"]["label"].as_str().unwrap().to_string())
-            .collect();
-        assert_eq!(member_labels.len(), command::MEMBER_COMMANDS.len());
+        let member_content = member[0].render(false).unwrap();
         assert!(
-            member_labels.iter().any(|l| l == "部落对战"),
-            "成员类应含登记"
+            member[0].keyboard(false).is_none(),
+            "二级菜单不该有底部按钮"
         );
+        for (name, cmd, desc) in command::MEMBER_COMMANDS {
+            assert!(
+                member_content.contains(&format!("{} — {desc}", cmd_link(cmd, name, false))),
+                "成员菜单缺「{name}」文字链或说明"
+            );
+        }
         assert!(
-            !member_labels.iter().any(|l| l == "部落开战"),
+            !member_content.contains(&cmd_link("部落开战", "部落开战", false)),
             "开战属于管理类"
         );
-        // 两个二级菜单都不含辅助类
-        assert!(!admin_labels.iter().any(|l| l == "登录"));
-        assert!(!member_labels.iter().any(|l| l == "查权限编号"));
     }
 
-    /// 全部指令一页放下（不分页），按钮带参只填输入框、无参单聊直接发送，
-    /// 且正文每条指令的说明文本都跟上。
+    /// 每条指令的文字链与说明写在同一行，逐条对齐；不分页、不扎堆。
     #[test]
-    fn menu_covers_all_commands_with_descriptions_and_correct_enter() {
+    fn menu_covers_all_commands_with_descriptions() {
         let handler = handler_touching_unreachable_backend();
-        for (label, items) in [
+        for (title, items) in [
             ("管理指令", command::ADMIN_COMMANDS),
             ("成员指令", command::MEMBER_COMMANDS),
         ] {
-            let replies = if label == "管理指令" {
+            let replies = if title == "管理指令" {
                 handler.admin_menu()
             } else {
                 handler.member_menu()
             };
-            assert_eq!(replies.len(), 1, "{label}应一页放下，不分页");
+            assert_eq!(replies.len(), 1, "{title}应一页列全，不分页");
             let content = replies[0].render(false).unwrap();
-            assert!(!content.contains("下一页"), "{label}不该有翻页");
-            let kb = replies[0].keyboard(false).unwrap();
-            let buttons: Vec<Value> = kb["content"]["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|r| r["buttons"].as_array().unwrap().clone())
-                .collect();
-            assert_eq!(buttons.len(), items.len(), "{label}按钮数应等于指令数");
-            for (button, (name, cmd, desc)) in buttons.iter().zip(items.iter()) {
-                let shown = button["render_data"]["label"].as_str().unwrap();
-                assert_eq!(shown, *name, "{label}按钮文字错位");
-                let sent = button["action"]["data"].as_str().unwrap();
-                assert_eq!(sent, *cmd, "{label}按钮指令错位");
-                let has_enter = button["action"].get("enter").is_some();
-                assert_eq!(
-                    has_enter,
-                    !cmd.ends_with('#'),
-                    "{label}按钮「{name}」enter 标志不对"
-                );
-                // 说明文本逐条进正文
+            assert!(!content.contains("下一页"), "{title}不该有翻页");
+            assert!(
+                replies[0].keyboard(false).is_none(),
+                "{title}不该有底部按钮"
+            );
+            for (name, cmd, desc) in items {
+                let line = format!("{} — {desc}", cmd_link(cmd, name, false));
                 assert!(
-                    content.contains(&format!("**{name}** — {desc}")),
-                    "{label}正文缺「{name}」的说明"
+                    content.lines().any(|l| l == line),
+                    "{title}缺「{name}」的文字链+说明同行排版，实际：{line}"
                 );
             }
         }
     }
 
-    /// 主菜单与二级菜单的按钮指令点击后都有响应：带参指令返回用法提示（Invalid），
-    /// 裸参/辅助指令解析成具体 Command，绝不能落到 Unknown 被静默忽略。
+    /// 菜单文字链点击后发出的指令都有响应：带参返回用法提示（Invalid），
+    /// 无参解析成具体 Command，绝不能落到 Unknown 被静默忽略。
     #[test]
-    fn menu_buttons_all_dispatch_to_a_response() {
+    fn menu_links_all_dispatch_to_a_response() {
         assert_eq!(command::parse("管理指令"), Command::AdminMenu);
         assert_eq!(command::parse("成员指令"), Command::MemberMenu);
         for (group, items) in [
@@ -2097,17 +2043,17 @@ mod tests {
         ] {
             for (label, cmd, _) in items {
                 let parsed = command::parse(cmd);
-                // 带 # 的按钮应返回用法提示，其余应解析成具体指令；两者都必须有响应
+                // 带 # 的文字链应返回用法提示，其余应解析成具体指令；两者都必须有响应
                 assert!(
                     matches!(parsed, Command::Invalid { .. }) || parsed != Command::Unknown,
-                    "{group}按钮「{label}」发出的 {cmd} 落到 Unknown，点击会没反应"
+                    "{group}文字链「{label}」发出的 {cmd} 落到 Unknown，点击会没反应"
                 );
             }
         }
     }
 
-    /// 端到端：点主菜单「管理指令」按钮 → 管理菜单 markdown；
-    /// 点管理菜单「添加部落」按钮（发「添加部落#」）→ 返回用法提示而非静默。
+    /// 端到端：点主菜单「管理指令」文字链 → 管理菜单 markdown；
+    /// 点管理菜单「添加部落」文字链（发「添加部落#」）→ 返回用法提示而非静默。
     #[tokio::test]
     async fn menu_navigation_end_to_end() {
         let handler = handler_touching_unreachable_backend();
@@ -2117,9 +2063,9 @@ mod tests {
         assert!(sub[0].render(false).unwrap().contains("## 管理指令"));
         assert!(!sub[0].image_bytes().is_some(), "二级菜单也应是 markdown");
 
-        // 点二级菜单里的「添加部落」按钮：发出的是「添加部落#」
+        // 点二级菜单里的「添加部落」文字链：发出的是「添加部落#」
         let hint = handler.handle(&message("添加部落#")).await;
-        assert_eq!(hint.len(), 1, "点带参按钮应回一条用法提示");
+        assert_eq!(hint.len(), 1, "点带参文字链应回一条用法提示");
         let text = hint[0].render(false).unwrap_or_default();
         assert!(
             text.contains("指令格式：添加部落"),

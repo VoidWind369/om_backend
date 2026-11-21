@@ -29,7 +29,9 @@ impl Button {
         }
     }
 
-    /// 带参指令按钮：点击只把指令填入输入框，不直接发送
+    /// 带参指令按钮：点击只把指令填入输入框，不直接发送。
+    /// 菜单已改用正文文字链，此构造器暂未被生产代码调用，保留供「只填不发」场景使用。
+    #[allow(dead_code)]
     pub fn fill(label: impl Into<String>, command: impl Into<String>) -> Self {
         Self {
             label: label.into(),
