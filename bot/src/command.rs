@@ -14,10 +14,14 @@
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Menu,
-    /// 「管理指令」：主菜单点进来的二级菜单，列出管理类指令按钮
-    AdminMenu,
-    /// 「成员指令」：主菜单点进来的二级菜单，列出成员类指令按钮
-    MemberMenu,
+    /// 「管理指令」：主菜单点进来的二级菜单，列出管理类指令按钮（分页）
+    AdminMenu {
+        page: usize,
+    },
+    /// 「成员指令」：主菜单点进来的二级菜单，列出成员类指令按钮（分页）
+    MemberMenu {
+        page: usize,
+    },
     Register {
         tag: String,
         opponent: Option<String>,
@@ -173,11 +177,22 @@ pub fn parse(raw: &str) -> Command {
 
     // 顺序与旧实现严格一致，避免「对战#」被「部落对战#」之外的规则抢先命中
     // 二级菜单必须排在「指令」之前：它俩都含「指令」二字，否则会被主菜单抢先。
+    // 「管理指令#2」是二级菜单翻页，页号非法时退回第一页。
     if compact == "管理指令" {
-        return Command::AdminMenu;
+        return Command::AdminMenu { page: 1 };
+    }
+    if let Some(page) = compact.strip_prefix("管理指令#") {
+        return Command::AdminMenu {
+            page: page.parse::<usize>().ok().filter(|n| *n > 0).unwrap_or(1),
+        };
     }
     if compact == "成员指令" {
-        return Command::MemberMenu;
+        return Command::MemberMenu { page: 1 };
+    }
+    if let Some(page) = compact.strip_prefix("成员指令#") {
+        return Command::MemberMenu {
+            page: page.parse::<usize>().ok().filter(|n| *n > 0).unwrap_or(1),
+        };
     }
     if compact.contains("指令") {
         return Command::Menu;
@@ -557,6 +572,8 @@ const COMMAND_PREFIXES: &[&str] = &[
     "删除联络员#",
     "联盟转移#",
     "平衡积分#",
+    "管理指令#",
+    "成员指令#",
     "指令",
     "登录",
 ];
@@ -808,11 +825,15 @@ mod tests {
     #[test]
     fn parses_menu_submenus_without_being_swallowed_by_main_menu() {
         // 二级菜单都含「指令」二字，必须排在 contains("指令") 之前解析
-        assert_eq!(parse("管理指令"), Command::AdminMenu);
-        assert_eq!(parse("成员指令"), Command::MemberMenu);
+        assert_eq!(parse("管理指令"), Command::AdminMenu { page: 1 });
+        assert_eq!(parse("成员指令"), Command::MemberMenu { page: 1 });
+        assert_eq!(parse("管理指令#2"), Command::AdminMenu { page: 2 });
+        assert_eq!(parse("成员指令#3"), Command::MemberMenu { page: 3 });
         assert_eq!(parse("指令"), Command::Menu);
         // 带空白也能识别
-        assert_eq!(parse(" 管理指令 "), Command::AdminMenu);
+        assert_eq!(parse(" 管理指令 "), Command::AdminMenu { page: 1 });
+        // 非法页码退回第一页
+        assert_eq!(parse("管理指令#abc"), Command::AdminMenu { page: 1 });
     }
 
     #[test]

@@ -11,13 +11,30 @@ use serde_json::{json, Value};
 pub struct Button {
     pub label: String,
     pub command: String,
+    /// 单聊点击是否直接发送。
+    ///
+    /// 只有**无参指令**（点下去就该执行的）才为 true；
+    /// 带参指令必须为 false：点击只把指令填入输入框，
+    /// 用户输入完参数再自行发送，避免发出 `添加部落#` 这种半截指令。
+    pub direct: bool,
 }
 
 impl Button {
+    /// 无参指令按钮：单聊点击直接发送
     pub fn new(label: impl Into<String>, command: impl Into<String>) -> Self {
         Self {
             label: label.into(),
             command: command.into(),
+            direct: true,
+        }
+    }
+
+    /// 带参指令按钮：点击只把指令填入输入框，不直接发送
+    pub fn fill(label: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            command: command.into(),
+            direct: false,
         }
     }
 }
@@ -80,15 +97,17 @@ impl Reply {
         }
     }
 
-    /// 官方 `keyboard` 字段：按每行 5 个自动折行，无按钮时返回 None。
+    /// 官方 `keyboard` 字段：每行 5 个自动折行，最多两排（10 个）。
     ///
-    /// QQ 限制每行最多 5 个按钮、最多 5 行（合计 25 个）。折行后按钮 id 仍是
-    /// 全局连续编号，跨行不重复。少于 5 个时仍是一行，payload 与原来一致。
-    /// `enter` 仅单聊可用（官方限制）：单聊点击直接发送指令，群聊点击后指令进输入框。
+    /// 菜单按钮不能超过两排；超过就是配置错误，直接截断会静默吞掉指令，
+    /// 这里用 debug_assert 让测试立刻暴露（release 下仍截断，避免平台报错）。
+    /// `enter` 仅单聊可用（官方限制）：只有无参指令（`direct=true`）才直接发送；
+    /// 带参指令点了只把指令填进输入框，用户补完参数再发。
     /// `permission.type=2` = 所有人可点。
     pub fn keyboard(&self, is_group: bool) -> Option<Value> {
         const PER_ROW: usize = 5;
-        const MAX_ROWS: usize = 5;
+        const MAX_ROWS: usize = 2;
+        const MAX_BUTTONS: usize = PER_ROW * MAX_ROWS;
 
         let buttons = match self {
             Reply::Text { buttons, .. } => buttons,
@@ -97,10 +116,17 @@ impl Reply {
         if buttons.is_empty() {
             return None;
         }
+        debug_assert!(
+            buttons.len() <= MAX_BUTTONS,
+            "keyboard 最多两排（10 个按钮），当前 {} 个",
+            buttons.len()
+        );
 
         let rows: Vec<Value> = buttons
+            .iter()
+            .take(MAX_BUTTONS)
+            .collect::<Vec<_>>()
             .chunks(PER_ROW)
-            .take(MAX_ROWS)
             .enumerate()
             .map(|(row_index, chunk)| {
                 let row: Vec<Value> = chunk
@@ -115,7 +141,8 @@ impl Reply {
                             "unsupport_tips": format!("请手动发送：{}", button.command),
                             "reply": false,
                         });
-                        if !is_group {
+                        // 带参指令只填输入框，不直接发；无参指令单聊直接发送
+                        if !is_group && button.direct {
                             action["enter"] = json!(true);
                         }
                         json!({
@@ -387,25 +414,43 @@ mod tests {
 
     #[test]
     fn keyboard_wraps_every_five_buttons_and_ids_stay_unique() {
-        let buttons: Vec<Button> = (1..=22)
-            .map(|i| Button::new("查询", format!("查询部落#TAG{i:03}")))
+        let buttons: Vec<Button> = (1..=10)
+            .map(|i| Button::fill("查询部落", format!("查询部落#TAG{i:03}")))
             .collect();
-        let kb = Reply::with_buttons("正文", buttons).keyboard(false).unwrap();
+        let kb = Reply::with_buttons("正文", buttons)
+            .keyboard(false)
+            .unwrap();
         let rows = kb["content"]["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 5, "22 个按钮折成 5 行");
+        assert_eq!(rows.len(), 2, "10 个按钮折成两排");
         assert_eq!(rows[0]["buttons"].as_array().unwrap().len(), 5);
-        assert_eq!(rows[4]["buttons"].as_array().unwrap().len(), 2);
+        assert_eq!(rows[1]["buttons"].as_array().unwrap().len(), 5);
 
         let mut ids = Vec::new();
         for row in rows {
             for button in row["buttons"].as_array().unwrap() {
                 ids.push(button["id"].as_str().unwrap().to_string());
-                assert_eq!(button["render_data"]["label"], "查询");
+                assert_eq!(button["render_data"]["label"], "查询部落");
+                assert!(
+                    button["action"].get("enter").is_none(),
+                    "带参按钮不该直接发"
+                );
             }
         }
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 22, "按钮 id 跨行不能重复");
+        assert_eq!(ids.len(), 10, "按钮 id 跨行不能重复");
+    }
+
+    #[test]
+    fn fill_button_only_prefills_input_in_single_chat() {
+        let reply = Reply::with_buttons("正文", vec![Button::fill("添加部落", "添加部落#")]);
+        let kb = reply.keyboard(false).unwrap();
+        let action = &kb["content"]["rows"][0]["buttons"][0]["action"];
+        assert_eq!(action["data"], "添加部落#");
+        assert!(
+            action.get("enter").is_none(),
+            "带参按钮单聊只填输入框，不直接发"
+        );
     }
 }
 
