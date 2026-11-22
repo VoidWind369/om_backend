@@ -71,7 +71,7 @@ impl Handler {
         let mut session_failed = false;
 
         for cmd in commands {
-            // 不需要登录态的几类：看菜单、查部落、日记、群聊里的登录码提示
+            // 不需要登录态的几类：看菜单、查部落、日记、群聊里的「只能私聊」提示
             match &cmd {
                 Command::Menu => {
                     replies.extend(self.menu());
@@ -110,6 +110,11 @@ impl Handler {
                 // 登录码只能私聊取：群聊里直接回提示，不必先去查身份
                 Command::Login if is_group => {
                     replies.push(Reply::text("登录码要私聊获取：请单聊我发「登录」~"));
+                    continue;
+                }
+                // 开战时间只能私聊取：群聊里直接回提示，不查后端、不吐出开战信息
+                Command::BattleTime if is_group => {
+                    replies.push(Reply::text("开战时间要私聊获取：请单聊我发「开战时间」~"));
                     continue;
                 }
                 _ => {}
@@ -1321,6 +1326,39 @@ mod tests {
             qq: "u1".into(),
             content: content.into(),
         }
+    }
+
+    fn group_message(content: &str) -> IncomingMessage {
+        IncomingMessage {
+            chat: Chat::Group {
+                open_id: "g1".into(),
+            },
+            msg_id: "m1".into(),
+            qq: "u1".into(),
+            content: content.into(),
+        }
+    }
+
+    /// 开战时间只能私聊取：群里发只回「改私聊」提示，且不去后端取数据。
+    /// 后端指向不可达地址——若真去查了，会多出一条错误回复。
+    #[tokio::test]
+    async fn battle_time_in_group_is_private_only_hint() {
+        let handler = handler_touching_unreachable_backend();
+        let replies = handler.handle(&group_message("开战时间")).await;
+        assert_eq!(
+            replies.len(),
+            1,
+            "群里发开战时间只应回一条提示，不该再去后端取数据：{replies:?}"
+        );
+        let text = replies[0].render(false).unwrap_or_default();
+        assert!(
+            text.contains("私聊") && text.contains("开战时间"),
+            "提示应引导私聊发开战时间，实际：{text}"
+        );
+        assert!(
+            !text.contains("比大小") && !text.contains("轮数"),
+            "群聊提示绝不能吐出开战信息：{text}"
+        );
     }
 
     /// 不存在的指令：不回复，也不去后端换登录态。

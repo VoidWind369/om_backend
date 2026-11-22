@@ -329,8 +329,8 @@ pub fn parse(raw: &str) -> Command {
         return Command::OpenBattle;
     }
 
-    // 旧版只在单聊里认这条，群聊发出来会被当成不存在的指令。
-    // 这里放开：纯查询指令，群里也该能用。
+    // 开战时间只能私聊获取。parse() 照常识别（单聊要用），
+    // 群聊拦截放在 handlers::handle() 里做，和「登录」一致。
     if compact.contains("开战时间") {
         return Command::BattleTime;
     }
@@ -933,7 +933,7 @@ mod tests {
             parse("修改积分#ABC#1#2"),
             Command::AdjustScore { .. }
         ));
-        // 开战时间是纯查询，群里也要认
+        // 开战时间照常解析，群聊拦截在 handlers::handle()（仅私聊可用）
         assert_eq!(parse("开战时间"), Command::BattleTime);
     }
 
