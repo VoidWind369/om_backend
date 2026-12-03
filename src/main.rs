@@ -15,7 +15,9 @@ use om_backend::state::AppState;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
+    // .env 必须覆盖系统环境变量：服务器上若预设了 DATABASE_URL 等旧值，
+    // dotenv() 会让旧值优先，导致改了 .env 也不生效，后端一直连错库。
+    dotenvy::dotenv_override().ok();
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -28,7 +30,14 @@ async fn main() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let bind = config.bind.clone();
     let web_dir = config.web_dir.clone();
-    tracing::info!(bind = %bind, web_dir = %web_dir, "starting om_backend");
+    // 脱敏打印实际生效的连接目标（去掉 user:pass@），启动一次即可确认 .env 是否生效。
+    let db_target = config
+        .database_url
+        .split('@')
+        .last()
+        .unwrap_or("<invalid>")
+        .to_string();
+    tracing::info!(bind = %bind, web_dir = %web_dir, db = %db_target, "starting om_backend");
 
     let state = Arc::new(AppState::new(config).await?);
 
