@@ -8,7 +8,7 @@ use om_backend::config::Config;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv_override().ok();
+    dotenvy::dotenv().ok();
     let openid = std::env::args()
         .nth(1)
         .unwrap_or_else(|| "dev-openid".to_string());
