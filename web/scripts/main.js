@@ -2,7 +2,7 @@
 // main.js · 外壳、登录门、路由与作战钟
 // ============================================================================
 
-import { api, tokenStore } from './api.js';
+import { api, appUrl, tokenStore } from './api.js';
 import { $, toast, parseCnTime, splitDuration, errorBlock } from './ui.js';
 import {
   canOpenRoute,
@@ -156,7 +156,7 @@ function wireGate() {
 
 async function hydrateGateStats() {
   try {
-    const response = await fetch('/health', { headers: { accept: 'application/json' } });
+    const response = await fetch(appUrl('/health'), { headers: { accept: 'application/json' } });
     const json = await response.json();
     $('#gateRound').textContent = json?.data?.current_round ?? '—';
     $('#gateVersion').textContent = json?.data?.version ? `v${json.data.version}` : '—';

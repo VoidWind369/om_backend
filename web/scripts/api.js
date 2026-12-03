@@ -39,6 +39,14 @@ export class ApiError extends Error {
 }
 
 /**
+ * 以当前文档地址为基准解析应用内路径。
+ * 根路径部署得到 /xxx，反代子路径部署（如 /om/）得到 /om/xxx，无需写死前缀。
+ */
+export function appUrl(relPath) {
+  return new URL(relPath.replace(/^\/+/, ''), document.baseURI);
+}
+
+/**
  * 调用后端接口。
  * @param {string} path 以 / 开头，自动补 /api/v1 前缀
  * @param {{method?:string, body?:object, query?:object, prefix?:string}} options
@@ -46,7 +54,7 @@ export class ApiError extends Error {
 export async function api(path, options = {}) {
   const { method = 'GET', body, query, prefix = '/api/v1' } = options;
 
-  const url = new URL(prefix + path, window.location.origin);
+  const url = appUrl(prefix + path);
   if (query) {
     for (const [key, value] of Object.entries(query)) {
       if (value === undefined || value === null || value === '') continue;
