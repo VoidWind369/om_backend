@@ -15,7 +15,7 @@ use crate::models::{
 };
 use crate::service::alliance::judge_tag_all_state;
 use crate::service::authz::{admin_display_name, validate_power};
-use crate::service::matchmaking::format_tag;
+use crate::service::matchmaking::{format_tag, tag_is_valid};
 use crate::state::SharedState;
 
 struct ContactEntry {
@@ -120,26 +120,30 @@ pub async fn get_clan(
     Ok(ok_ok(clan_payload(&state, &clan).await?))
 }
 
-/// PUT /user/ 把「未加盟」部落正式登记为联盟部落
+/// PUT /user/ 新增部落 / 把「未加盟」占位部落正式登记为联盟部落
+///
+/// 对齐老项目 `UserView`：get_object 在「部落不存在但传了 statechoices」时返回 None，
+/// DRF 因 instance=None 走 serializer.create() 新建；新项目必须同样支持 INSERT 分支，
+/// 否则机器人新增部落（tag 库里还没有）会被误判为「数据不存在」。
 pub async fn update_clan(
     State(state): State<SharedState>,
     auth: AuthUser,
     params: Params,
 ) -> AppResult<Json<Value>> {
-    let tag = format_tag(&params.require_string("tag", "缺少标签")?);
-    let check = judge_tag_all_state(&state, &tag).await?;
-    let clan = check.clan.ok_or_else(|| AppError::biz("数据不存在"))?;
-
-    if clan.status != 3 {
-        return Err(AppError::biz("部落已经存在"));
+    // 对齐老 UserSerializer.validate_tag：正则校验的是原始入参（format 前）。
+    let raw_tag = params.require_string("tag", "缺少标签")?;
+    if !tag_is_valid(&raw_tag) {
+        return Err(AppError::biz("标签错误"));
     }
+    let tag = format_tag(&raw_tag);
+    let check = judge_tag_all_state(&state, &tag).await?;
 
     let name = params.require_string("name", "名字异常")?;
-    let status = params.require_i64("statechoices", "状态码错误")?;
-    if !(0..=3).contains(&status) {
+    let statechoices = params.require_i64("statechoices", "状态码错误")?;
+    if !(0..=3).contains(&statechoices) {
         return Err(AppError::biz("状态码错误"));
     }
-    let status = status as i16;
+    let status = statechoices as i16;
 
     let permission = if status == 2 {
         Permission::AddWorm
@@ -149,18 +153,32 @@ pub async fn update_clan(
     let (admin, _) = validate_power(&state, &auth.openid, permission, None).await?;
 
     let score = if admin.alliance == 0 { -4 } else { 0 };
-    sqlx::query(
-        "UPDATE clans SET name = $1, score = $2, partner_score = 0, alliance = $3, \
-         status = $4, created_at = $5, updated_at = $5 WHERE tag = $6",
-    )
-    .bind(&name)
-    .bind(score)
-    .bind(admin.alliance)
-    .bind(status)
-    .bind(now_cn())
-    .bind(&tag)
-    .execute(&state.pool)
-    .await?;
+
+    match check.clan {
+        Some(clan) => {
+            // 老 serializer.update()：非「未加盟」占位部落不允许覆盖。
+            if clan.status != 3 {
+                return Err(AppError::biz("部落已经存在"));
+            }
+            sqlx::query(
+                "UPDATE clans SET name = $1, score = $2, partner_score = 0, alliance = $3, \
+                 status = $4, created_at = $5, updated_at = $5 WHERE tag = $6",
+            )
+            .bind(&name)
+            .bind(score)
+            .bind(admin.alliance)
+            .bind(status)
+            .bind(now_cn())
+            .bind(&tag)
+            .execute(&state.pool)
+            .await?;
+        }
+        None => {
+            // 老 serializer.create()：部落不存在时新建（含首盟 -4 分）。
+            // 与老项目 User(**validated_data).save() 对齐。
+            db::clan_create(&state.pool, &tag, &name, admin.alliance, status, score).await?;
+        }
+    }
 
     db::admin_log(&state.pool, "添加部落", Some(&tag), admin.display_name.as_deref()).await?;
 
@@ -302,7 +320,13 @@ pub async fn remove_contact(
 
     let content = format!("删除了联络员{account_id}");
     let admin_name = if self_contact {
-        Some(format!("联络员[{account_id}]"))
+        // 对齐老 UserAddOpenidView.delete：admin_name 记【当前登录联络员自己】的账号 id，
+        // 而不是被删除的联络员 id（content 里才是被删除的那个）。
+        let self_id = db::account_get_by_openid(&state.pool, &auth.openid)
+            .await?
+            .map(|item| item.id)
+            .unwrap_or(account_id);
+        Some(format!("联络员[{self_id}]"))
     } else {
         admin_display_name(&state, &auth.openid)
             .await

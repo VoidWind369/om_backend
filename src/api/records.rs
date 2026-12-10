@@ -12,7 +12,7 @@ use crate::models::{
     alliance_label, fmt_iso, method_label, now_cn, record_status_label, result_label, Permission,
 };
 use crate::service::authz::{admin_display_name, validate_power};
-use crate::service::matchmaking::format_tag;
+use crate::service::matchmaking::{format_tag, tag_is_valid};
 use crate::service::registry::register;
 use crate::service::view::{clan_brief, record_view, record_views, RecordViewOptions};
 use crate::state::SharedState;
@@ -24,6 +24,10 @@ pub async fn create_record(
     params: Params,
 ) -> AppResult<Json<Value>> {
     let my_tag = params.require_string("tag", "我方标签不符合规范")?;
+    // 对齐老 RecoreSerializer.validate_tag：正则校验的是原始入参（format 前）。
+    if !tag_is_valid(&my_tag) {
+        return Err(AppError::biz("我方标签不符合规范"));
+    }
     let opponent_tag = params.string_non_empty("opponent_tag");
     let data = register(&state, &auth.openid, &my_tag, opponent_tag).await?;
     Ok(ok(data))
@@ -394,9 +398,6 @@ pub async fn create_score_change(
     if !(0..=2).contains(&offset) {
         return Err(AppError::biz("偏移轮数不正确"));
     }
-    if !(-4..=4).contains(&score) {
-        return Err(AppError::biz("请填写合法的分数"));
-    }
 
     let round = db::round_open_offset(&state.pool, offset)
         .await?
@@ -404,6 +405,10 @@ pub async fn create_score_change(
     let record = db::record_get(&state.pool, &clan.tag, round.id)
         .await?
         .ok_or_else(|| AppError::biz("数据无数据记录"))?;
+    // 对齐老 ScoreChangeSerializer.create：先查记录、再校验分数范围。
+    if !(-4..=4).contains(&score) {
+        return Err(AppError::biz("请填写合法的分数"));
+    }
 
     let existing = db::score_adjustment_get(&state.pool, record.id).await?;
     if (existing.is_some() && score != 0) || (existing.is_none() && score == 0) {

@@ -84,8 +84,10 @@ pub async fn update_admin(
 
     let name = params.string("name").unwrap_or_default();
     let mut power_ids = params.string("admin_power_ids").unwrap_or_else(|| "0".to_string());
-    if auth.openid != state.config.super_openid {
-        // 普通管理员不能授予「添加时间」「发布 40 时间」两项
+    if auth.openid != state.config.admin_super_openid {
+        // 普通管理员不能授予「添加时间」「发布 40 时间」两项。
+        // 对齐老 AdminSerializer.create：只有写死的 ochvo...FPk 账号可放行，
+        // 与 super_openid(hscoc) 是两个不同账号，不可合并。
         power_ids = power_ids.replace('4', "0").replace('8', "0");
     }
 

@@ -18,8 +18,11 @@ pub struct Config {
     pub database_url: String,
     pub db_max_connections: u32,
     pub jwt_secret: Vec<u8>,
-    /// 兼容旧逻辑里的特殊身份号（旧代码写死 hscoc）
+    /// 兼容旧逻辑里的特殊身份号（旧代码写死 hscoc）：免绑定查轮次、免联络员登记。
     pub super_openid: String,
+    /// 旧代码里可授予「添加时间/发布40时间」(4/8) 两项权限的特权身份号（写死 ochvo...FPk）。
+    /// 老项目中它与 super_openid 是两个不同账号，迁移时不可合并。
+    pub admin_super_openid: String,
     pub alliance_sources: Vec<AllianceSource>,
     pub alliance_timeout_ms: u64,
     pub redis_url: Option<String>,
@@ -78,6 +81,7 @@ impl Config {
                 .map(|v| v.into_bytes())
                 .unwrap_or_else(|| default_secret.into_bytes()),
             super_openid: var_or("SUPER_OPENID", "hscoc"),
+            admin_super_openid: var_or("ADMIN_SUPER_OPENID", "ochvo5YXqzbwNGpRXkS6tUak9FPk"),
             alliance_sources: sources,
             alliance_timeout_ms: var_or("ALLIANCE_TIMEOUT_MS", "3000").parse().unwrap_or(3000),
             redis_url: env::var("REDIS_URL").ok().filter(|v| !v.is_empty()),
