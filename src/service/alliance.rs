@@ -13,15 +13,12 @@ use crate::service::matchmaking::normalize_for_lookup;
 use crate::state::AppState;
 
 /// 联盟上游返回的统一字段规范（tag/name/state/union）。
-/// 直接反序列化为结构体，而非用 `Value` 动态取值——类型安全、零运行时字段查找、
-/// 上游字段变动编译期就能发现。
+/// 严格反序列化：缺字段 / 字段类型不对 / 非对象一律视为上游故障，报「X盟接口错误」。
+/// 禁止用 `#[serde(default)]` 把异常响应填成空串——那会让上游故障伪装成「部落不存在」。
 #[derive(Debug, Deserialize)]
 struct UpstreamAlliance {
-    #[serde(default)]
     name: String,
-    #[serde(default)]
     state: String,
-    #[serde(default)]
     union: String,
 }
 
@@ -246,4 +243,36 @@ pub fn empty_lists() -> Map<String, Value> {
     map.insert("LOCK".into(), json!([]));
     map.insert("WORM".into(), json!([]));
     map
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UpstreamAlliance;
+
+    /// 上游返回体缺字段/类型错/非对象必须解析失败，绝不能被 `#[serde(default)]`
+    /// 填成空串静默吞掉——那会把「上游故障」伪装成「部落不存在」，掩盖真实原因。
+    #[test]
+    fn upstream_alliance_rejects_missing_or_wrong_fields() {
+        // 正常体：三个字段齐全且为字符串
+        assert!(serde_json::from_str::<UpstreamAlliance>(
+            r#"{"name":"部落","state":"OK","union":"G盟"}"#
+        )
+        .is_ok());
+        // 缺 state：必须失败（旧 serde(default) 会填成空串 → 静默当成查不到）
+        assert!(
+            serde_json::from_str::<UpstreamAlliance>(r#"{"name":"部落","union":"G盟"}"#).is_err()
+        );
+        // 缺 union：必须失败
+        assert!(
+            serde_json::from_str::<UpstreamAlliance>(r#"{"name":"部落","state":"OK"}"#).is_err()
+        );
+        // 字段类型错（state 给数字）：必须失败
+        assert!(serde_json::from_str::<UpstreamAlliance>(
+            r#"{"name":"部落","state":1,"union":"G盟"}"#
+        )
+        .is_err());
+        // 非对象（数组/字符串/null）：必须失败
+        assert!(serde_json::from_str::<UpstreamAlliance>("[]").is_err());
+        assert!(serde_json::from_str::<UpstreamAlliance>("null").is_err());
+    }
 }

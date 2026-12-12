@@ -80,7 +80,12 @@ pub async fn clan(
 ) -> AppResult<Json<Value>> {
     let tag = params.require_string("tag", "缺少标签")?;
     let check = judge_tag_all_state(&state, &tag).await?;
-    let clan = check.clan.ok_or_else(|| AppError::biz("数据不存在"))?;
+    let Some(clan) = check.clan else {
+        // 如实透传判定文案，禁止用「数据不存在」掩盖真实状态：
+        // 上游不通 judge_tag_all_state 已报「X盟接口错误，联系管理」；
+        // 走到这里说明上游正常但状态异常/多盟/寄生虫，msg 就是老项目 /tag/ 的原文。
+        return Err(AppError::biz(check.msg));
+    };
     Ok(ok_ok(crate::api::clans::clan_payload(&state, &clan).await?))
 }
 

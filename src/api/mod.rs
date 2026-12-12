@@ -106,7 +106,9 @@ fn api_routes() -> Router<SharedState> {
     let router = both(
         router,
         "/record",
-        axum::routing::get(records::list_records).post(records::create_record),
+        axum::routing::get(records::list_records)
+            .post(records::create_record)
+            .delete(records::delete_record_open),
     );
     let router = both(
         router,

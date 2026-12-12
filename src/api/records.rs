@@ -168,6 +168,129 @@ pub async fn delete_record(
     Ok(ok_msg("修改成功~"))
 }
 
+/// DELETE /record/ 对外解除登记：鉴权与登记完全一致（联络员或 super）。
+///
+/// 与管理员专用的 POST /record/delete 并行存在：同一资源路径 `/record`，
+/// 用 POST 创建 / DELETE 解除区分动作。两者鉴权不同、互不干扰，老接口不改一字。
+/// 副作用逐条照抄 delete_record（同一事务），只把操作人标识换成当前联络员。
+pub async fn delete_record_open(
+    State(state): State<SharedState>,
+    auth: AuthUser,
+    params: Params,
+) -> AppResult<Json<Value>> {
+    // 对齐登记 create_record：正则校验的是原始入参（format 前）。
+    let raw_tag = params.require_string("tag", "我方标签不符合规范")?;
+    if !tag_is_valid(&raw_tag) {
+        return Err(AppError::biz("我方标签不符合规范"));
+    }
+    let tag = format_tag(&raw_tag);
+    let clan = db::clan_get(&state.pool, &tag)
+        .await?
+        .ok_or_else(|| AppError::biz("部落不存在"))?;
+
+    // 与登记 registry.rs 的联络员鉴权逐字同构：不查 admins、不调 validate_power。
+    let is_super = auth.openid == state.config.super_openid;
+    let is_contact = db::clan_is_contact(&state.pool, &auth.openid, &clan.tag).await?;
+    if (!is_contact && !is_super) || (is_super && clan.alliance < 4) {
+        return Err(AppError::biz("你不是该部落联络员~"));
+    }
+
+    // 以下副作用与 delete_record 完全相同（同一事务内提交）。
+    let round = db::round_current_open(&state.pool)
+        .await?
+        .ok_or_else(|| AppError::biz("数据库为空"))?;
+
+    let records = db::record_list_by_pairs(&state.pool, &clan.tag, round.id).await?;
+    if records.is_empty() {
+        return Err(AppError::biz("数据库为空"));
+    }
+
+    let first = &records[0];
+    let my_tag = first.clan_tag.clone().unwrap_or_default();
+    let opponent_tag = first.opponent_tag.clone().unwrap_or_default();
+
+    // 旧库 scorechange 对记录是 PROTECT 关系，有修正先拒绝，避免账目漂移。
+    for record in &records {
+        if db::score_adjustment_get(&state.pool, record.id)
+            .await?
+            .is_some()
+        {
+            return Err(AppError::biz("该轮存在积分修正，请先撤销积分修正后再删除"));
+        }
+    }
+
+    let Some(mut my_clan) = db::clan_get(&state.pool, &my_tag).await? else {
+        return Err(AppError::biz("部落不存在"));
+    };
+    let Some(mut opponent_clan) = db::clan_get(&state.pool, &opponent_tag).await? else {
+        return Err(AppError::biz("部落不存在"));
+    };
+
+    let mut tx = state.pool.begin().await?;
+
+    if first.status == 0 || first.status == 4 {
+        if first.status == 0 {
+            sqlx::query(
+                "UPDATE comeback_tickets SET round_id = NULL \
+                 WHERE clan_tag = ANY($1) AND round_id = $2",
+            )
+            .bind(vec![my_tag.clone(), opponent_tag.clone()])
+            .bind(round.id)
+            .execute(&mut *tx)
+            .await?;
+
+            my_clan.score -= first.result as i32;
+            opponent_clan.score += first.result as i32;
+        } else {
+            my_clan.partner_score -= first.result as i32;
+            opponent_clan.partner_score += first.result as i32;
+        }
+        sqlx::query(
+            "UPDATE clans SET score = $1, partner_score = $2, updated_at = $3 WHERE tag = $4",
+        )
+        .bind(my_clan.score)
+        .bind(my_clan.partner_score)
+        .bind(now_cn())
+        .bind(&my_clan.tag)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE clans SET score = $1, partner_score = $2, updated_at = $3 WHERE tag = $4",
+        )
+        .bind(opponent_clan.score)
+        .bind(opponent_clan.partner_score)
+        .bind(now_cn())
+        .bind(&opponent_clan.tag)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    // 联络员在 admins 表无记录，admin_name 用其 openid（如实的操作人标识）；
+    // content 标注「对外解除」与管理员通道区分来源，便于审计。
+    let content = format!("对外解除对战日记,{}VS{}", my_clan.tag, opponent_clan.tag);
+    sqlx::query(
+        "INSERT INTO admin_logs (content, subject, admin_name, created_at) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(content)
+    .bind(&clan.tag)
+    .bind(Some(auth.openid.clone()))
+    .bind(now_cn())
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "DELETE FROM battle_records WHERE round_id = $1 AND (clan_tag = $2 OR opponent_tag = $2)",
+    )
+    .bind(round.id)
+    .bind(&clan.tag)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(ok_msg("修改成功~"))
+}
+
 /// POST /record/opposite/ 逆转输赢
 pub async fn reverse_result(
     State(state): State<SharedState>,
