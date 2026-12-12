@@ -184,7 +184,7 @@ async function renderRound(body, ctx) {
                 ${
                   round.lock
                     ? `<p class="hint">这一轮还没开启：登记、查询等操作仍按上一轮走，点「开启下一轮」之后才切到本轮。</p>`
-                    : `<p class="hint">开启下一轮会把最新一轮打开，并冻结 15 天内没有登记动作的正常部落。</p>`
+                    : `<p class="hint">开启下一轮会把最新一轮打开，并冻结长期（默认 60 天，可配置）没有登记动作的正常部落。</p>`
                 }`
               : `<p class="hint">当前身份没有可用的轮次（需要绑定正常部落，或使用超管身份）。</p>`
           }
@@ -256,7 +256,7 @@ async function renderRound(body, ctx) {
   $('#openNext')?.addEventListener('click', async () => {
     const ok = await confirmDialog({
       title: '开启下一轮',
-      text: '把最新一轮正式开启，并冻结 15 天内没有登记动作的正常部落。开战后本轮登记才算数。',
+      text: '把最新一轮正式开启，并冻结长期（默认 60 天，可配置）没有登记动作的正常部落。开战后本轮登记才算数。',
       confirmText: '确认开启',
       danger: true,
     });

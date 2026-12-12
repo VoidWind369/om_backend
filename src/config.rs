@@ -25,6 +25,8 @@ pub struct Config {
     pub admin_super_openid: String,
     pub alliance_sources: Vec<AllianceSource>,
     pub alliance_timeout_ms: u64,
+    /// 开启下一轮时冻结「多少天没有登记动作」的正常部落；未配置或配置非法时默认 60 天。
+    pub clan_freeze_days: i64,
     pub redis_url: Option<String>,
     pub cors_allow_origin: String,
     /// Web 前端静态资源目录（相对启动目录）
@@ -42,6 +44,14 @@ pub struct Config {
 
 fn var_or(key: &str, default: &str) -> String {
     env::var(key).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+}
+
+/// 冻结天数必须是正整数，否则一次「开启下一轮」会把全部正常部落冻结。
+fn parse_clan_freeze_days(raw: &str) -> i64 {
+    match raw.parse::<i64>() {
+        Ok(days) if days > 0 => days,
+        _ => 60,
+    }
 }
 
 impl Config {
@@ -84,6 +94,7 @@ impl Config {
             admin_super_openid: var_or("ADMIN_SUPER_OPENID", "ochvo5YXqzbwNGpRXkS6tUak9FPk"),
             alliance_sources: sources,
             alliance_timeout_ms: var_or("ALLIANCE_TIMEOUT_MS", "3000").parse().unwrap_or(3000),
+            clan_freeze_days: parse_clan_freeze_days(&var_or("CLAN_FREEZE_DAYS", "60")),
             redis_url: env::var("REDIS_URL").ok().filter(|v| !v.is_empty()),
             cors_allow_origin: var_or("CORS_ALLOW_ORIGIN", "*"),
             web_dir: var_or("WEB_DIR", "web"),
@@ -100,5 +111,24 @@ impl Config {
                 "1" | "true" | "yes" | "on"
             ),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_clan_freeze_days;
+
+    #[test]
+    fn clan_freeze_days_defaults_to_60_and_accepts_positive_config() {
+        assert_eq!(parse_clan_freeze_days("60"), 60);
+        assert_eq!(parse_clan_freeze_days("30"), 30);
+        assert_eq!(parse_clan_freeze_days("1"), 1);
+    }
+
+    #[test]
+    fn clan_freeze_days_falls_back_on_invalid_config() {
+        for raw in ["", "0", "-1", "abc", "1.5", "  "] {
+            assert_eq!(parse_clan_freeze_days(raw), 60, "raw={raw:?}");
+        }
     }
 }

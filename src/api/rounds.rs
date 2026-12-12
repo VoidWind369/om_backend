@@ -25,8 +25,8 @@ pub fn round_json(round: &Round) -> Value {
 /// GET /time/ 查询当前轮次
 ///
 /// 准入：超管 / 后台管理员（任意权限）/ 绑定里有正常部落。
-/// 后台管理员必须放行——「开启下一轮」会冻结 15 天没动作的正常部落，管理员自己的部落
-/// 被冻结后仍要能看轮次、开下一轮，否则运营后台直接显示「无轮次」。
+/// 后台管理员必须放行——「开启下一轮」会冻结超过配置天数（默认 60 天）没动作的正常部落，
+/// 管理员自己的部落被冻结后仍要能看轮次、开下一轮，否则运营后台直接显示「无轮次」。
 pub async fn get_time(
     State(state): State<SharedState>,
     auth: AuthUser,
@@ -103,7 +103,7 @@ pub async fn create_time(
     Ok(ok(data))
 }
 
-/// GET /time/lock/ 开启下一轮（同时冻结 15 天未活跃的正常部落）
+/// GET /time/lock/ 开启下一轮（同时冻结超过配置天数未活跃的正常部落）
 pub async fn toggle_lock(
     State(state): State<SharedState>,
     auth: AuthUser,
@@ -120,7 +120,7 @@ pub async fn toggle_lock(
         ));
     }
 
-    db::clan_freeze_stale(&state.pool, 15).await?;
+    db::clan_freeze_stale(&state.pool, state.config.clan_freeze_days).await?;
     db::round_set_open(&state.pool, round.id, true).await?;
 
     Ok(ok_msg("开启成功~"))

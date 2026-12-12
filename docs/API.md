@@ -49,7 +49,7 @@
 | --- | --- | --- | --- | --- |
 | GET | `/time/` | 是 | - | 当前轮次；超管 / 后台管理员 / 绑定里有正常部落 |
 | POST | `/time/` | 是 | `time` | 权限 `add_round`；发布或应急修改 **50 时间**：最新轮次已开启则新建下一轮，否则就地改 |
-| GET | `/time/lock/` | 是 | - | 权限 `add_round`；开启下一轮并冻结 15 天未活跃部落 |
+| GET | `/time/lock/` | 是 | - | 权限 `add_round`；开启下一轮并冻结未活跃超过配置天数的部落（`CLAN_FREEZE_DAYS`，默认 60 天） |
 | GET | `/time/jin/` | 是 | - | 查询 **40 时间** |
 | POST | `/time/jin/` | 是 | `time` | 权限 `publish_time`；发布或应急修改 40 时间，仅未开启的轮次可改 |
 | GET | `/lanren/time/` | 否 | `tag`、`token` | 懒人助手倒计时，`token = md5(反转tag + "juzizhushou")` |
