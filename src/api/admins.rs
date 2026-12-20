@@ -67,18 +67,18 @@ pub async fn update_admin(
     }
 
     let (admin, _) = validate_power(&state, &auth.openid, Permission::AddAdmin, None).await?;
-    let target = db::admin_get_by_openid(
-        &state
-            .pool,
-            &db::account_get_by_id(&state.pool, account_id)
-                .await?
-                .ok_or_else(|| AppError::biz("身份号不正确哦~"))?
-            .openid,
-    )
-    .await?
-    .ok_or_else(|| AppError::biz("身份号不正确哦~"))?;
+    let account = db::account_get_by_id(&state.pool, account_id)
+        .await?
+        .ok_or_else(|| AppError::biz("身份号不正确哦~"))?;
+    // 账号存在但还不是管理员 = 新增场景。老项目 get_object 此时返回 None 不报错，
+    // 管理员记录本来就不存在，不能当成「身份号不正确」。
+    let target = db::admin_get_by_openid(&state.pool, &account.openid).await?;
+    let target_alliance = target
+        .as_ref()
+        .map(|item| item.alliance)
+        .unwrap_or(admin.alliance);
 
-    if admin.alliance != target.alliance {
+    if admin.alliance != target_alliance {
         return Err(AppError::biz("不是自己联盟的管理哦~"));
     }
 
@@ -94,7 +94,7 @@ pub async fn update_admin(
     db::admin_delete(&state.pool, account_id).await?;
 
     if power_ids == "0" || power_ids.is_empty() {
-        let data = admin_json(&state, account_id, Some(name), target.alliance).await?;
+        let data = admin_json(&state, account_id, Some(name), target_alliance).await?;
         return Ok(ok(data));
     }
 
