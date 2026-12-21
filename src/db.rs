@@ -773,6 +773,13 @@ pub async fn admin_set_permissions(
 }
 
 pub async fn admin_delete(pool: &PgPool, account_id: i64) -> AppResult<()> {
+    // 先清权限关联再删管理员记录。生产库 admin_permissions.admin_id 外键缺
+    // ON DELETE CASCADE，直接删 admins 会被外键约束拒绝。这里显式清子表，
+    // 与本地迁移定义的级联语义一致；只动 admins/admin_permissions，绝不动 accounts。
+    sqlx::query("DELETE FROM admin_permissions WHERE admin_id = $1")
+        .bind(account_id)
+        .execute(pool)
+        .await?;
     sqlx::query("DELETE FROM admins WHERE account_id = $1")
         .bind(account_id)
         .execute(pool)

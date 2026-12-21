@@ -94,6 +94,16 @@ pub async fn update_admin(
     db::admin_delete(&state.pool, account_id).await?;
 
     if power_ids == "0" || power_ids.is_empty() {
+        // 删除管理 = 只解除权限（admins 记录 + 权限关联），绝不动 accounts 身份号。
+        // 老项目此处不留日志，补一条留底：谁撤了谁的管理权限。
+        let removed_name = target.as_ref().and_then(|item| item.display_name.clone());
+        db::admin_log(
+            &state.pool,
+            "删除管理",
+            removed_name.as_deref(),
+            admin.display_name.as_deref(),
+        )
+        .await?;
         let data = admin_json(&state, account_id, Some(name), target_alliance).await?;
         return Ok(ok(data));
     }
