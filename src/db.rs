@@ -263,7 +263,7 @@ pub async fn clan_exists_active(pool: &PgPool, tag: &str) -> AppResult<bool> {
 pub async fn record_get(pool: &PgPool, tag: &str, round_id: i64) -> AppResult<Option<BattleRecord>> {
     let row = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE clan_tag = $1 AND round_id = $2",
     )
     .bind(tag)
@@ -276,7 +276,7 @@ pub async fn record_get(pool: &PgPool, tag: &str, round_id: i64) -> AppResult<Op
 pub async fn record_get_by_id(pool: &PgPool, id: i64) -> AppResult<Option<BattleRecord>> {
     let row = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records WHERE id = $1",
+         is_bzlm_union, reverse_count, created_at FROM battle_records WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(pool)
@@ -355,7 +355,7 @@ pub async fn record_latest_before(
 ) -> AppResult<Option<BattleRecord>> {
     let row = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE clan_tag = $1 AND round_id < $2 ORDER BY round_id DESC NULLS LAST LIMIT 1",
     )
     .bind(tag)
@@ -412,7 +412,7 @@ pub async fn record_delete_related(pool: &PgPool, tag: &str, round_id: i64) -> A
 pub async fn record_list_by_pairs(pool: &PgPool, tag: &str, round_id: i64) -> AppResult<Vec<BattleRecord>> {
     let rows = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE round_id = $1 AND (clan_tag = $2 OR opponent_tag = $2) ORDER BY id",
     )
     .bind(round_id)
@@ -434,7 +434,7 @@ pub async fn record_set_result(pool: &PgPool, id: i64, result: i16) -> AppResult
 pub async fn record_list_for_round(pool: &PgPool, round_id: i64) -> AppResult<Vec<BattleRecord>> {
     let rows = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records WHERE round_id = $1 ORDER BY id",
+         is_bzlm_union, reverse_count, created_at FROM battle_records WHERE round_id = $1 ORDER BY id",
     )
     .bind(round_id)
     .fetch_all(pool)
@@ -449,7 +449,7 @@ pub async fn record_list_for_tags_round(
 ) -> AppResult<Vec<BattleRecord>> {
     let rows = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE round_id = $1 AND clan_tag = ANY($2) ORDER BY id",
     )
     .bind(round_id)
@@ -467,15 +467,15 @@ pub async fn record_list_for_clan(
 ) -> AppResult<Vec<BattleRecord>> {
     let sql = if only_partner {
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE clan_tag = $1 AND status = 4 ORDER BY round_id DESC NULLS LAST"
     } else if exclude_partner {
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE clan_tag = $1 AND status <> 4 ORDER BY round_id DESC NULLS LAST"
     } else {
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records WHERE clan_tag = $1 ORDER BY round_id DESC NULLS LAST"
+         is_bzlm_union, reverse_count, created_at FROM battle_records WHERE clan_tag = $1 ORDER BY round_id DESC NULLS LAST"
     };
     let rows = sqlx::query_as::<_, BattleRecord>(sql)
         .bind(tag)
@@ -488,7 +488,7 @@ pub async fn record_list_for_clan(
 pub async fn record_list_for_clan_asc(pool: &PgPool, tag: &str) -> AppResult<Vec<BattleRecord>> {
     let rows = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records WHERE clan_tag = $1 ORDER BY round_id ASC",
+         is_bzlm_union, reverse_count, created_at FROM battle_records WHERE clan_tag = $1 ORDER BY round_id ASC",
     )
     .bind(tag)
     .fetch_all(pool)
@@ -579,7 +579,7 @@ pub async fn record_find_abnormal(
 ) -> AppResult<Option<BattleRecord>> {
     let row = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE clan_tag = $1 AND round_id = $2 AND status IN (1, 2, 3) LIMIT 1",
     )
     .bind(tag)
@@ -596,7 +596,7 @@ pub async fn record_list_by_clan_status(
 ) -> AppResult<Vec<BattleRecord>> {
     let rows = sqlx::query_as::<_, BattleRecord>(
         "SELECT id, clan_tag, opponent_tag, round_id, score_before, result, status, method, \
-         is_bzlm_union, is_reversed, created_at FROM battle_records \
+         is_bzlm_union, reverse_count, created_at FROM battle_records \
          WHERE clan_tag = $1 AND status = ANY($2) ORDER BY round_id DESC NULLS LAST",
     )
     .bind(tag)

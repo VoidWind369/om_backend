@@ -326,9 +326,6 @@ pub async fn reverse_result(
     let record = db::record_get(&state.pool, &clan.tag, round.id)
         .await?
         .ok_or_else(|| AppError::biz("未查到正常匹配记录"))?;
-    if record.is_reversed {
-        return Err(AppError::biz("该记录已逆转"));
-    }
     if record.result == 0 {
         return Err(AppError::biz("未查到正常匹配记录"));
     }
@@ -369,7 +366,7 @@ pub async fn reverse_result(
 
     // 镜像记录同步结果
     sqlx::query(
-        "UPDATE battle_records SET result = $1, is_reversed = TRUE \
+        "UPDATE battle_records SET result = $1, reverse_count = reverse_count + 1 \
          WHERE clan_tag = $2 AND round_id = $3",
     )
     .bind(record.result)
@@ -401,11 +398,13 @@ pub async fn reverse_result(
         .execute(&mut *tx)
         .await?;
 
-    sqlx::query("UPDATE battle_records SET result = $1, is_reversed = TRUE WHERE id = $2")
-        .bind(-record.result)
-        .bind(record.id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE battle_records SET result = $1, reverse_count = reverse_count + 1 WHERE id = $2",
+    )
+    .bind(-record.result)
+    .bind(record.id)
+    .execute(&mut *tx)
+    .await?;
 
     let admin_name = admin_display_name(&state, &auth.openid).await;
     for subject in [clan.tag.clone(), opponent.tag.clone()] {
@@ -450,7 +449,7 @@ pub async fn list_current_round(
 
         data.push(json!({
             "result": result_label(record.result),
-            "is_reversed": record.is_reversed,
+            "reverse_count": record.reverse_count,
             "state": record_status_label(record.status),
             "tag": record.clan_tag,
             "opponent_clan": match record.opponent_tag.as_deref() {

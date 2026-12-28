@@ -202,7 +202,7 @@ QQ 机器人不直连数据库，也不持有 `JWT_SECRET`。这一组接口用*
 | POST | `/record/` | 是 | `tag`、`opponent_tag` | 登记；必须为本部落联络员 |
 | GET | `/record/` | 是 | `tag`、`type` | `type=0` 全部，`2` 仅合作联盟，其他排除合作联盟 |
 | POST | `/record/delete/` | 是 | `tag` | 删除当前轮登记并回滚积分；权限 `delete_record` |
-| POST | `/record/opposite/` | 是 | `tag`、`time_offset`（偏移 0~2）或 `round_id`（指定已开启轮次号） | 逆转一条对战结果，同字段打上已逆转标记；权限 `update_score` |
+| POST | `/record/opposite/` | 是 | `tag`、`time_offset`（偏移 0~2）或 `round_id`（指定已开启轮次号） | 逆转一条对战结果，双方记录的逆转次数各 +1；权限 `update_score` |
 | GET | `/record/now/time/` | 是 | - | 当前轮全部登记 |
 | GET | `/openid/record/` | 是 | - | 我绑定的正常部落的当前轮登记 |
 | GET | `/find/record/` | 否 | `tag` | `data=true` 表示无异常记录 |

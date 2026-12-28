@@ -339,7 +339,7 @@ function renderVerdict(record, view, params, ctx) {
         )}</span></div>
         <div class="cell"><span class="cell__label">胜负</span><span class="cell__value">${resultWithReverse(
           record.result,
-          record.is_reversed,
+          record.reverse_count,
         )}</span></div>
         <div class="cell"><span class="cell__label">对比方式</span><span class="cell__value">${esc(
           record.method || '—',
@@ -449,7 +449,7 @@ function renderMineRows(records) {
           <div style="min-width:0">
             <div class="row" style="gap:6px;flex-wrap:wrap">
               <span class="cell-strong">${esc(opponent?.name || opponent?.tag || '无对手')}</span>
-              ${resultWithReverse(record.result, record.is_reversed)}
+              ${resultWithReverse(record.result, record.reverse_count)}
             </div>
             <div class="clanrow__meta">
               <span class="cell-tag">积分前 ${fmtInt(record.historical_score)}</span>

@@ -113,7 +113,7 @@ pub async fn qq_detail(State(state): State<SharedState>, params: Params) -> AppR
                 Some(record) => json!({
                     "state": record_status_label(record.status),
                     "result": result_label(record.result),
-                    "is_reversed": record.is_reversed,
+                    "reverse_count": record.reverse_count,
                     "opponent_clan": match record.opponent_tag.as_deref() {
                         Some(tag) => clan_brief(&state, tag).await?,
                         None => Value::Null,
