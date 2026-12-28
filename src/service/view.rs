@@ -51,6 +51,7 @@ pub async fn record_view(
     );
     map.insert("state".into(), json!(record_status_label(record.status)));
     map.insert("result".into(), json!(result_label(record.result)));
+    map.insert("is_reversed".into(), json!(record.is_reversed));
     map.insert("method".into(), json!(method_label(record.method)));
     map.insert("is_bzlm".into(), json!(record.is_bzlm_union));
 

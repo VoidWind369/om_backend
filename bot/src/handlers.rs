@@ -495,6 +495,22 @@ impl Handler {
                 vec![Reply::text(format!("『{tag}』逆转输赢成功~\n"))]
             }
 
+            Command::ReverseRound { tag, round } => {
+                if let Err(err) = self
+                    .backend
+                    .submit(
+                        Method::POST,
+                        "record/opposite",
+                        token,
+                        &[("tag", tag.clone()), ("round_id", round.clone())],
+                    )
+                    .await
+                {
+                    return self.fail(err);
+                }
+                vec![Reply::text(format!("『{tag}』逆转轮次成功~\n"))]
+            }
+
             Command::AllTickets => {
                 let data = match self.backend.get("sure/win/all", token, &[]).await {
                     Ok(data) => data,

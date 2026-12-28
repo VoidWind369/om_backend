@@ -74,6 +74,10 @@ pub enum Command {
         tag: String,
         offset: Option<String>,
     },
+    ReverseRound {
+        tag: String,
+        round: String,
+    },
     AllTickets,
     AddTicket {
         tag: String,
@@ -368,6 +372,21 @@ pub fn parse(raw: &str) -> Command {
         };
     }
 
+    if compact.contains("逆转轮次#") {
+        let (Some(_), Some(_)) = (
+            p.get(1).filter(|value| !value.is_empty()),
+            p.get(2).filter(|value| !value.is_empty()),
+        ) else {
+            return Command::Invalid {
+                hint: "指令格式：逆转轮次#部落标签#轮次号",
+            };
+        };
+        return Command::ReverseRound {
+            tag: tag_of(&p, 1),
+            round: p[2].trim().to_string(),
+        };
+    }
+
     if compact.contains("所有保赢") {
         return Command::AllTickets;
     }
@@ -546,6 +565,7 @@ const COMMAND_PREFIXES: &[&str] = &[
     "发布40时间#",
     "更新积分#",
     "逆转输赢#",
+    "逆转轮次#",
     "所有保赢",
     "加保赢#",
     "删保赢#",
@@ -753,6 +773,11 @@ pub const ADMIN_COMMANDS: &[(&str, &str, &str)] = &[
         "逆转一条对战结果：逆转输赢#标签#偏移轮数",
     ),
     (
+        "逆转轮次",
+        "逆转轮次#",
+        "按轮次号逆转一条对战结果：逆转轮次#标签#轮次号",
+    ),
+    (
         "平衡积分",
         "平衡积分#",
         "批量抬高本联盟低分部落：平衡积分#积分变动#临界积分",
@@ -947,6 +972,26 @@ mod tests {
                 score: None
             }
         );
+    }
+
+    #[test]
+    fn reverse_round_parses_tag_and_round() {
+        assert_eq!(
+            parse("逆转轮次#ABC#20261228"),
+            Command::ReverseRound {
+                tag: "#ABC".into(),
+                round: "20261228".into()
+            }
+        );
+        // 与「逆转输赢#」互不干扰
+        assert_eq!(
+            parse("逆转输赢#ABC#1"),
+            Command::Reverse {
+                tag: "#ABC".into(),
+                offset: Some("1".into())
+            }
+        );
+        assert!(matches!(parse("逆转轮次#ABC"), Command::Invalid { .. }));
     }
 
     #[test]

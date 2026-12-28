@@ -12,7 +12,7 @@ import {
   emptyState,
   esc,
   fmtInt,
-  resultChip,
+  resultWithReverse,
   skeletonTable,
   stateChip,
   toast,
@@ -267,7 +267,7 @@ function renderNowTable(rows) {
                 <div class="cell-tag">${esc(opponent?.tag || '')}</div>
               </td>
               <td data-label="状态">${stateChip(row.state)}</td>
-              <td data-label="结果">${resultChip(row.result)}</td>
+              <td data-label="结果">${resultWithReverse(row.result, row.is_reversed)}</td>
               <td class="cell-tag" data-label="轮次">${esc(row.time_id ?? '—')}</td>
               <td class="cell-actions">
                 ${
@@ -315,7 +315,7 @@ function renderHistoryTable(rows) {
                 <div class="cell-tag">${esc(opponent?.tag || '')}</div>
               </td>
               <td data-label="状态">${stateChip(row.state)}</td>
-              <td data-label="结果">${resultChip(row.result)}</td>
+              <td data-label="结果">${resultWithReverse(row.result, row.is_reversed)}</td>
               <td data-label="对比">${esc(row.method || '—')}</td>
               <td class="cell-num" data-label="积分前">${fmtInt(row.historical_score)}</td>
               <td class="cell-tag" data-label="日期">${esc(row.create_time || '—')}</td>

@@ -92,6 +92,8 @@ export function chip(text, tone = 'idle', withDot = true) {
 }
 
 export const resultChip = (label) => chip(label, toneOfResult(label));
+export const resultWithReverse = (label, isReversed) =>
+  `${resultChip(label)}${isReversed ? ' <span class="chip chip--accent">已逆转</span>' : ''}`;
 export const stateChip = (label) => chip(label, toneOfRecordState(label));
 export const clanStateChip = (label) => chip(label, toneOfClanState(label));
 

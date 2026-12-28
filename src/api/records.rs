@@ -303,20 +303,37 @@ pub async fn reverse_result(
         return Err(AppError::biz("部落不存在"));
     };
 
-    let offset = params.require_i64("time_offset", "偏移轮数不正确")?;
-    if !(0..=2).contains(&offset) {
-        return Err(AppError::biz("偏移轮数不正确"));
-    }
-
-    let round = db::round_open_offset(&state.pool, offset)
-        .await?
-        .ok_or_else(|| AppError::biz("未查到正常匹配记录"))?;
+    // 逆转轮次按具体轮次号定位，不限制轮次新旧；逆转输赢按 0..=2 偏移定位。
+    let round = if params.string_non_empty("round_id").is_some() {
+        let round_id = params.require_i64("round_id", "轮次号不正确")?;
+        let round = db::round_get(&state.pool, round_id)
+            .await?
+            .ok_or_else(|| AppError::biz(format!("轮次 {round_id} 不存在")))?;
+        if !round.is_open {
+            return Err(AppError::biz(format!("轮次 {round_id} 未开启")));
+        }
+        round
+    } else {
+        let offset = params.require_i64("time_offset", "偏移轮数不正确")?;
+        if !(0..=2).contains(&offset) {
+            return Err(AppError::biz("偏移轮数不正确"));
+        }
+        db::round_open_offset(&state.pool, offset)
+            .await?
+            .ok_or_else(|| AppError::biz("未查到正常匹配记录"))?
+    };
 
     let record = db::record_get(&state.pool, &clan.tag, round.id)
         .await?
         .ok_or_else(|| AppError::biz("未查到正常匹配记录"))?;
+    if record.is_reversed {
+        return Err(AppError::biz("该记录已逆转"));
+    }
     if record.result == 0 {
         return Err(AppError::biz("未查到正常匹配记录"));
+    }
+    if record.result != 1 && record.result != -1 {
+        return Err(AppError::biz("该记录不能逆转"));
     }
 
     let opponent_tag = record.opponent_tag.clone().unwrap_or_default();
@@ -351,12 +368,15 @@ pub async fn reverse_result(
         .await?;
 
     // 镜像记录同步结果
-    sqlx::query("UPDATE battle_records SET result = $1 WHERE clan_tag = $2 AND round_id = $3")
-        .bind(record.result)
-        .bind(&opponent.tag)
-        .bind(round.id)
-        .execute(&mut *tx)
-        .await?;
+    sqlx::query(
+        "UPDATE battle_records SET result = $1, is_reversed = TRUE \
+         WHERE clan_tag = $2 AND round_id = $3",
+    )
+    .bind(record.result)
+    .bind(&opponent.tag)
+    .bind(round.id)
+    .execute(&mut *tx)
+    .await?;
 
     let partner = record.status != 0;
     let operator = if partner { "=" } else { "<>" };
@@ -381,7 +401,7 @@ pub async fn reverse_result(
         .execute(&mut *tx)
         .await?;
 
-    sqlx::query("UPDATE battle_records SET result = $1 WHERE id = $2")
+    sqlx::query("UPDATE battle_records SET result = $1, is_reversed = TRUE WHERE id = $2")
         .bind(-record.result)
         .bind(record.id)
         .execute(&mut *tx)
@@ -430,6 +450,7 @@ pub async fn list_current_round(
 
         data.push(json!({
             "result": result_label(record.result),
+            "is_reversed": record.is_reversed,
             "state": record_status_label(record.status),
             "tag": record.clan_tag,
             "opponent_clan": match record.opponent_tag.as_deref() {

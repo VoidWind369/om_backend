@@ -145,6 +145,7 @@ pub struct BattleRecord {
     pub status: i16,
     pub method: i16,
     pub is_bzlm_union: bool,
+    pub is_reversed: bool,
     pub created_at: Option<NaiveDateTime>,
 }
 

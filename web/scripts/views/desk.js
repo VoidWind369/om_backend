@@ -13,7 +13,7 @@ import {
   esc,
   fmtInt,
   parseCnTime,
-  resultChip,
+  resultWithReverse,
   splitDuration,
   stateChip,
   toast,
@@ -177,7 +177,7 @@ function renderMine(normal, records) {
 
 function renderClanRow(clan, record, score) {
   const side = record
-    ? `${resultChip(record.result)}<span class="clanrow__score">${
+    ? `${resultWithReverse(record.result, record.is_reversed)}<span class="clanrow__score">${
         record.opponent_clan ? esc(record.opponent_clan.name || record.opponent_clan.tag) : '—'
       }</span>`
     : '<span class="chip chip--idle">未登记</span>';
@@ -215,7 +215,7 @@ function renderMyRecords(records) {
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
               ${opponent ? `<span class="cell-strong">${esc(opponent.name || opponent.tag)}</span>` : '<span class="muted">无对手</span>'}
               ${stateChip(record.state)}
-              ${resultChip(record.result)}
+              ${resultWithReverse(record.result, record.is_reversed)}
             </div>
             <div class="clanrow__meta">
               <span class="cell-tag">${esc(opponent?.tag || '—')}</span>
