@@ -187,8 +187,8 @@ pub fn parse(raw: &str) -> Command {
         return Command::Menu;
     }
 
-    // 网站登录码：只认整条「登录」（或「登录码」），避免和别的指令抢关键字
-    if compact == "登录" || compact == "登录码" {
+    // 网站登录码：只认整条「登录」（或「登录码」「网站登录」），避免和别的指令抢关键字
+    if compact == "登录" || compact == "登录码" || compact == "网站登录" {
         return Command::Login;
     }
 
@@ -579,6 +579,7 @@ const COMMAND_PREFIXES: &[&str] = &[
     "平衡积分#",
     "指令",
     "登录",
+    "网站登录",
 ];
 
 /// 切分点：前缀起点处，且该起点前面必须是非空白的分隔（空格 / 换行等）。
@@ -719,7 +720,7 @@ pub fn parse_all(raw: &str) -> Vec<Command> {
 /// 主菜单的辅助类指令按钮：不属于管理/成员任一大类，直接挂在主菜单上。
 /// (按钮文字, 点击后发送的指令, 说明)
 pub const ASSIST_COMMANDS: &[(&str, &str, &str)] = &[
-    ("登录", "登录", "私聊获取网站登录码"),
+    ("网站登录", "登录", "私聊获取网站登录码"),
     ("我的身份", "我的身份", "查绑定身份与名下部落"),
 ];
 
@@ -886,6 +887,7 @@ mod tests {
     fn parses_login_only_on_exact_word() {
         assert_eq!(parse("登录"), Command::Login);
         assert_eq!(parse(" 登录码 "), Command::Login);
+        assert_eq!(parse("网站登录"), Command::Login);
         // 只认整条「登录」，不能被更长的话抢走，也不该抢别的指令
         assert_eq!(parse("登录一下给个码"), Command::Unknown);
         assert_eq!(parse("我的身份"), Command::Me { page: None });

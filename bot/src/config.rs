@@ -27,6 +27,8 @@ pub struct Config {
     pub test_tag: Option<String>,
     /// 同时处理的指令上限，防止突发消息打满后端连接
     pub max_concurrency: usize,
+    /// 登录回复里展示的网站登录地址（WEB_LOGIN_URL，默认 https://www.orgvoid.top/om）
+    pub web_login_url: String,
 }
 
 fn var_or(key: &str, default: &str) -> String {
@@ -75,6 +77,7 @@ impl Config {
             // 默认关闭测试标识；只有显式配置非空 BOT_TEST_TAG 才开启
             test_tag: optional("BOT_TEST_TAG"),
             max_concurrency: var_or("BOT_MAX_CONCURRENCY", "16").parse().unwrap_or(16),
+            web_login_url: var_or("WEB_LOGIN_URL", "https://www.orgvoid.top/om"),
         })
     }
 

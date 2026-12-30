@@ -170,7 +170,8 @@ impl Handler {
         };
         match self.backend.login_code(account_id).await {
             Ok((code, ttl)) => vec![Reply::text(format!(
-                "登录码：{code}\n{ttl} 分钟内有效，请到网站登录页填写（不区分大小写）。"
+                "登录码：{code}\n网站地址：{}\n{ttl} 分钟内有效，请到网站登录页填写（不区分大小写）。",
+                self.config.web_login_url
             ))],
             Err(err) => self.fail(err),
         }
@@ -1154,6 +1155,7 @@ mod tests {
                 allowed_qq: Vec::new(),
                 test_tag: None,
                 max_concurrency: 1,
+                web_login_url: "https://www.orgvoid.top/om".into(),
             }),
         )
     }
@@ -1257,6 +1259,10 @@ mod tests {
                             })
                         }
                         // 身份列表
+                        "/bot/login-code" => json!({
+                            "code": "123456",
+                            "expires_in_minutes": 5,
+                        }),
                         "/qq/one" => json!({
                             "openid": {
                                 "id": 42,
@@ -1329,6 +1335,7 @@ mod tests {
                 allowed_qq: Vec::new(),
                 test_tag: None,
                 max_concurrency: 1,
+                web_login_url: "https://www.orgvoid.top/om".into(),
             }),
         )
     }
@@ -2034,14 +2041,19 @@ mod tests {
             .flat_map(|row| row["buttons"].as_array().unwrap())
             .collect();
         assert_eq!(buttons.len(), 4, "主菜单共 4 个按钮");
-        let expected = ["管理指令", "成员指令", "登录", "我的身份"];
-        for (button, cmd) in buttons.iter().zip(expected.iter()) {
-            assert_eq!(button["render_data"]["label"], *cmd, "按钮文字错位");
+        let expected = [
+            ("管理指令", "管理指令"),
+            ("成员指令", "成员指令"),
+            ("网站登录", "登录"),
+            ("我的身份", "我的身份"),
+        ];
+        for (button, (label, cmd)) in buttons.iter().zip(expected.iter()) {
+            assert_eq!(button["render_data"]["label"], *label, "按钮文字错位");
             assert_eq!(button["action"]["data"], *cmd, "按钮指令应是裸指令");
             // 4 个都是无参指令，单聊点击应直接发送
             assert!(
                 button["action"].get("enter") == Some(&serde_json::json!(true)),
-                "无参按钮「{cmd}」应直接发送"
+                "无参按钮「{label}」应直接发送"
             );
         }
         // 正文只给管理指令、成员指令写说明；辅助类的说明是多余的
@@ -2158,6 +2170,52 @@ mod tests {
 
     /// 菜单文字链点击后发出的指令都有响应：带参返回用法提示（Invalid），
     /// 无参解析成具体 Command，绝不能落到 Unknown 被静默忽略。
+    /// 私聊「登录」回复含网站地址：默认地址与 WEB_LOGIN_URL 自定义地址都生效
+    #[tokio::test]
+    async fn login_reply_contains_configured_web_url() {
+        fn text_of(replies: &[Reply]) -> String {
+            replies
+                .iter()
+                .map(|reply| match reply {
+                    Reply::Text { content, .. } => content.as_str(),
+                    _ => "",
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+
+        let (base, _, _) = spawn_fake_backend().await;
+
+        let default_handler = handler_for_base(&base);
+        let default_text = text_of(&default_handler.handle(&message("登录")).await);
+        assert!(
+            default_text.contains("登录码：123456"),
+            "应含登录码：{default_text}"
+        );
+        assert!(
+            default_text.contains("https://www.orgvoid.top/om"),
+            "默认应含官网地址：{default_text}"
+        );
+
+        let custom_handler = Handler::new(
+            Api::new("test-app", "test-secret"),
+            Backend::new(base.clone(), "test-key", 5),
+            Arc::new(Config {
+                web_login_url: "https://login.example.com/web".into(),
+                ..(*default_handler.config).clone()
+            }),
+        );
+        let custom_text = text_of(&custom_handler.handle(&message("登录")).await);
+        assert!(
+            custom_text.contains("https://login.example.com/web"),
+            "自定义地址应生效：{custom_text}"
+        );
+        assert!(
+            !custom_text.contains("www.orgvoid.top"),
+            "自定义后不应再出现默认地址：{custom_text}"
+        );
+    }
+
     #[test]
     fn menu_links_all_dispatch_to_a_response() {
         assert_eq!(command::parse("管理指令"), Command::AdminMenu);

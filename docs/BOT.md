@@ -186,6 +186,7 @@ curl -H "x-bot-key: $BOT_API_KEY" "http://127.0.0.1:8005/bot/session?qq=<已绑�
 | `BOT_API_KEY` | 空 | 必填。与后端一致；留空则 `/bot/*` 关闭 |
 | `QQ_APP_ID` / `QQ_APP_SECRET` | 空 | 必填。QQ 开放平台机器人凭证 |
 | `OM_API_BASE` | `http://127.0.0.1:8005` | 后端地址 |
+| `WEB_LOGIN_URL` | `https://www.orgvoid.top/om` | 「登录」回复中展示的网站登录地址 |
 | `QQ_INTENTS` | `33554432` | 事件位，群聊+单聊 = `1 << 25` |
 | `BOT_HTTP_TIMEOUT_SECS` | `30` | 调后端超时 |
 | `BOT_MAX_CONCURRENCY` | `16` | 同时处理的指令数 |
